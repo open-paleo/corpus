@@ -60,14 +60,17 @@ TABLE: dict[tuple[str, str], str] = {
     ("AdvP3EAA99", "m"): "µ", ("AdvP3F8D2B", "m"): "µ", ("AdvPS462D00", "m"): "µ",
     ("AdvP43A417", "m"): "µ", ("AdvPS4BD310", "m"): "µ", ("AdvP697C", "m"): "µ",
     ("AdvTTcd7bcd39", "m"): "µ", ("AdvTTab7e17fd", "m"): "µ", ("AdvTT5f4b71f8", "m"): "µ",
-    ("AdvOT24fff15b", "m"): "µ",
+    ("AdvOT24fff15b", "m"): "µ", ("AdvOT24fff15b", "F"): "Φ", ("AdvOT24fff15b", "d"): "δ", ("AdvOT24fff15b", "V"): "Θ",   # richmond2020a
+    ("AdvTT61dabe7c", "2"): "−", ("AdvTT61dabe7c", "1"): "+", ("AdvOTa98487dd", "!"): "<",       # richmond2020a
     ("AdvP0005", "&"): "•", ("AdvP7CA8", "N"): "•", ("AdvTT1143c7e7", "!"): "•",
     ("AdvTir_symb", "?"): "+", ("AdvTir_symb", "9"): "×",
     ("AdvTA42", "&"): "©", ("AdvTA42", "’"): "©",
     ("AdvMPi-One", "5"): "=", ("AdvMPi-One", "8"): "°",
     ("AdvPS480274", "B"): None,          # an open circle, not ©: left alone
     ("AdvPSSym", "ª"): "©", ("AdvPSSym", "·"): "×", ("AdvPSSym", "Ó"): "©",
-    ("AdvPS586D", "q"): "©", ("AdvPS586D", "5"): "±",
+    ("AdvPS586D", "q"): "©", ("AdvPS586D", "5"): "±", ("AdvPS586D", "7"): "°",
+    # ("AdvP4C4E51", ":") is a decimal point in richmond2020a and yan2007a but the
+    # author separator (a centred dot) in Springer bylines: context decides, so not mapped.
     ("AdvPS586B", "8"): "°", ("AdvPS586B", "3"): "×", ("AdvPS586B", ";"): "~",
     ("AdvPS697C", "–"): "±", ("AdvPS697C", "´"): "×",
     ("AdvP7CAC", "E"): "©",
@@ -91,7 +94,9 @@ TABLE: dict[tuple[str, str], str] = {
     # Adobe / other Pi and maths fonts (Universal-GreekwithMathP is truncated in the PDFs)
     ("Universal-GreekwithMathP", "5"): "=", ("Universal-GreekwithMathP", ";"): "~",
     ("Universal-GreekwithMathP", "8"): "°", ("Universal-GreekwithMathP", "3"): "×",
-    ("Universal-NewswithCommPi", "q"): "©",
+    ("Universal-GreekwithMathP", "6"): "±",   # bridge2000z, checked on a crop
+    ("Universal-GreekwithMathP", "9"): "′",   # smith2001a coordinates and stress marks; two fold to ″
+    ("Universal-NewswithCommPi", "q"): "©", ("Universal-NewswithCommPi", "z"): "·",   # smith2001a pronunciation
     ("MathematicalPi-One", "5"): "=", ("MathematicalPi-One", "3"): "×",
     ("MathematicalPi-Three", ","): "~",
     ("MathematicalPi-Four", "5"): "=", ("MathematicalPi-Four", "2"): "−",
@@ -149,7 +154,9 @@ def occurrences(doc):
                 chars.append((" ", ""))
         text = "".join(c for c, _ in chars)
         for i, (c, fam) in enumerate(chars):
-            to = TABLE.get((fam, c))
+            # Some readers give "Universal-GreekwithMathPi", others the truncated
+            # "...MathP" the table was built from.
+            to = TABLE.get((fam, c)) or (TABLE.get((fam[:-1], c)) if fam.endswith("Pi") else None)
             if to:
                 out.append({"page": pno + 1, "char": c, "to": to, "family": fam,
                             "left": text[max(0, i - CONTEXT * 2):i], "right": text[i + 1:i + 1 + CONTEXT * 2]})
