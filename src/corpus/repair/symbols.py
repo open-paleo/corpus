@@ -51,6 +51,10 @@ CONTEXT = 28
 # follows it, "skip" is a known non-text glyph (a publisher logo) that should
 # stay dropped.
 SYM, ACCENT, SKIP = "sym", "accent", "skip"
+SUBST = "subst"  # an edit that replaces marker's hyphen with the glyph
+# Not restored over a hyphen: marker writes a bullet as the "- " of a markdown
+# list item (correct markdown), and an en dash set as a hyphen is cosmetic.
+NO_SUBSTITUTE = {"•", "–"}
 
 # (font family, glyph name) -> (kind, value). Adobe's H-numbers are stable
 # across families; the C-numbers are per-family and were each confirmed against
@@ -276,6 +280,23 @@ def repair(doc, md: str, key: str, *, quiet: bool = True,
         if already:
             res["already"] += 1
             continue
+        if pos_norm is None and kind == SYM and value not in NO_SUBSTITUTE:
+            # Marker sometimes writes the dropped glyph as a hyphen instead of
+            # dropping it ("77 - 2 Ma" for 77 ± 2, "Copyright: - 2012" for ©,
+            # "~3-m-thick" as "-3-m-thick"), so the anchors no longer meet. A
+            # hyphen standing exactly where the PDF has the glyph, matched once
+            # at an unambiguous width, is replaced by the glyph.
+            for width in (20, 14, 10):
+                lft, rgt = left_full[-width:].strip(), right_full[:width].strip()
+                if len(lft) < 5 or len(rgt) < 3:
+                    continue
+                hits = list(_RE.finditer(_RE.escape(lft) + r" ?(-) ?" + _RE.escape(rgt), norm_md))
+                if len(hits) == 1:
+                    edits.append((idx_md[hits[0].start(1)], SUBST, value, o))
+                    break
+            else:
+                res["unmatched"] += 1
+            continue
         if pos_norm is None:
             res["unmatched"] += 1
             continue
@@ -284,6 +305,16 @@ def repair(doc, md: str, key: str, *, quiet: bool = True,
     edits.sort(key=lambda t: -t[0])
     new = md
     for pos, kind, value, o in edits:
+        if kind == SUBST:
+            if new[pos] != "-":
+                res["unmatched"] += 1
+                continue
+            if verbose:
+                ctx = re.sub(r"\s+", " ", new[max(0, pos - 32):pos])
+                print(f"    {key} p{o['page']} '-' -> {value!r}: …{ctx}<{value}>…")
+            new = new[:pos] + value + new[pos + 1:]
+            res["applied"] += 1
+            continue
         if kind == ACCENT:
             if pos >= len(new):
                 res["unmatched"] += 1
