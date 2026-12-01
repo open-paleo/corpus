@@ -168,3 +168,22 @@ def test_accents_edit_only_the_occurrence_the_pdf_accents(monkeypatch):
     new, res = tool.repair(None, md, "k", quiet=True)
     assert new == "Fossils are common in Mexico.\n\nUniversidad de México, 04510\n"
     assert res["applied"] == 1
+
+
+def test_symbols_replace_markers_hyphen_but_not_a_list_bullet(monkeypatch):
+    """Marker sometimes writes a dropped glyph as '-': '77 - 2 Ma' for 77 ± 2."""
+    from corpus.repair import symbols as tool
+    occ = [{"page": 1, "font": "F", "family": "Universal-GreekwithMathP", "code": 6, "name": "H11001",
+            "left": "Its youngest peak is 77 ", "right": " 2 Ma. Only 5% of the grains"},
+           {"page": 1, "font": "F", "family": "Universal-GreekwithMathP", "code": 7, "name": "BULLET",
+            "left": "collection and analysis. ", "right": " Lindsay E. Zanno conceived"}]
+    monkeypatch.setitem(tool.GLYPHS, ("Universal-GreekwithMathP", "H11001"), (tool.SYM, "±"))
+    monkeypatch.setitem(tool.GLYPHS, ("Universal-GreekwithMathP", "BULLET"), (tool.SYM, "•"))
+    monkeypatch.setattr(tool, "occurrences", lambda doc, path: occ)
+
+    class Doc:
+        path = None
+    md = "Its youngest peak is 77 - 2 Ma. Only 5% of the grains\n\n- Lindsay E. Zanno conceived the study\n"
+    new, res = tool.repair(Doc(), md, "k")
+    assert "77 ± 2 Ma" in new and "- Lindsay E. Zanno" in new
+    assert res["applied"] == 1
