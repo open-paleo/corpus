@@ -36,7 +36,7 @@ import re
 import re as _RE
 from collections import defaultdict
 
-from corpus.pdf.text import font_differences, open_pdf
+from corpus.pdf.text import font_differences, open_pdf, page_font_bases
 from corpus.config import PDF_DIR, MD_DIR
 from corpus.keys import key_from_path
 from corpus.keys import read_keys_file
@@ -154,8 +154,10 @@ def family(font: str) -> str:
 def occurrences(doc, pdf):
     """Every dropped glyph with its resolved name and surrounding text."""
     maps = font_differences(pdf)
+    page_bases = page_font_bases(pdf)
     out = []
     for pno in range(len(doc)):
+        on_page = page_bases[pno] if pno < len(page_bases) else set(maps)
         text = doc.text(pno)
         spans = []
         raw = doc.rawdict(pno)
@@ -169,11 +171,15 @@ def occurrences(doc, pdf):
         if len(spans) != len(hits):
             spans = [(None, ord(h.group(0))) for h in hits]
         for h, (font, code) in zip(hits, spans):
-            name = None
-            for bf, mp in maps.items():
-                if code in mp and (font is None or font in bf or bf.endswith(font)):
-                    name = mp[code]
-                    break
+            # Only the subsets on this page can have drawn the glyph: a volume
+            # stitched from several articles holds several subsets of one
+            # family, each numbering its glyphs differently (GTS 2012's four
+            # AdvP4C4E74 subsets give code 2 as C14 in one and C6 in another).
+            # Two subsets on one page that disagree leave the glyph unnamed.
+            names = {mp[code] for bf, mp in maps.items()
+                     if bf in on_page and code in mp
+                     and (font is None or font in bf or bf.endswith(font))}
+            name = names.pop() if len(names) == 1 else None
             out.append({
                 "page": pno + 1, "font": font, "family": family(font), "code": code,
                 "name": name,

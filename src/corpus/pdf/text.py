@@ -23,7 +23,8 @@ and a span `bbox` instead of `chars` (PyMuPDF's `get_text("dict")`).
 `doc.render_png(pno, rect, dpi)` renders a region of a page, in the same
 top-left coordinates, to PNG bytes.
 
-`font_differences(path)` reads each font's `/Encoding /Differences` table
+`font_differences(path)` reads each font's `/Encoding /Differences` table, and
+`page_font_bases(path)` lists the fonts (subset tags kept) each page uses
 (pikepdf, independent of the backend).
 
 Backend: `PDF_BACKEND=pdfium` (the default) or `PDF_BACKEND=pymupdf`, kept
@@ -567,6 +568,43 @@ def font_differences(path) -> dict[str, dict[int, str]]:
         for page in pdf.pages:
             # .resources follows /Resources inherited from the page tree
             walk(page.resources)
+    return out
+
+
+def page_font_bases(path) -> list[set[str]]:
+    """The BaseFonts each page uses (subset tag kept), form XObjects included.
+
+    Text extraction reports a span's font without its subset tag, so a volume
+    stitched from several articles can hold several subsets of one family,
+    each with its own /Differences numbering. Restricting the candidates to
+    the subsets on the span's page tells them apart.
+    """
+    import pikepdf
+    out: list[set[str]] = []
+
+    def walk(res, bases, seen):
+        if not isinstance(res, pikepdf.Dictionary):
+            return
+        if res.is_indirect:
+            if res.objgen in seen:
+                return
+            seen.add(res.objgen)
+        fonts = res.get("/Font")
+        if isinstance(fonts, pikepdf.Dictionary):
+            for res_name, font in fonts.items():
+                if isinstance(font, pikepdf.Dictionary):
+                    bases.add(_pdf_name(font.get("/BaseFont")) or res_name.lstrip("/"))
+        xobjs = res.get("/XObject")
+        if isinstance(xobjs, pikepdf.Dictionary):
+            for _, xo in xobjs.items():
+                if isinstance(xo, pikepdf.Stream) and xo.get("/Subtype") == "/Form":
+                    walk(xo.get("/Resources"), bases, seen)
+
+    with pikepdf.open(str(path)) as pdf:
+        for page in pdf.pages:
+            bases: set[str] = set()
+            walk(page.resources, bases, set())
+            out.append(bases)
     return out
 
 

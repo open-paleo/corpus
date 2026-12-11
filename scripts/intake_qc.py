@@ -50,7 +50,7 @@ class QcRow:
     md_kb: float
     bpp: float
     tool: str | None
-    flag: str           # "ok" | "image_only" | "likely_stub" | "tf_cover_stub"
+    flag: str           # "ok" | "image_only" | "likely_stub" | "tf_cover_stub" | "dropped_pages"
     note: str
 
 
@@ -68,6 +68,37 @@ def load_keys(args) -> list[str]:
             seen.add(k)
             out.append(k)
     return out
+
+
+def dropped_pages(key: str, *, layer_min: int = 1500, share: float = 0.10) -> list[int]:
+    """PDF pages whose text layer holds layer_min or more characters while the
+    markdown filed under that page holds under `share` of that: pages marker
+    dropped (reeside1924a lost fifteen text pages this way, with a normal
+    bytes-per-page figure overall). A figure page has a short layer of labels
+    and stays under layer_min."""
+    import pypdfium2 as pdfium
+
+    from corpus.config import PDF_DIR
+    from corpus.pages import MARKER
+    pdf, md = PDF_DIR / f"{key}.pdf", MD_DIR / f"{key}.md"
+    if not pdf.is_file() or not md.is_file():
+        return []
+    text = md.read_text(encoding="utf-8", errors="replace")
+    marks = [(m.end(), int(m.group(1))) for m in MARKER.finditer(text)]
+    if not marks:
+        return []
+    held = {page: len(text[a:(marks[i + 1][0] if i + 1 < len(marks) else len(text))].strip())
+            for i, (a, page) in enumerate(marks)}
+    doc = pdfium.PdfDocument(str(pdf))
+    try:
+        out = []
+        for index in range(len(doc)):
+            layer = len(doc[index].get_textpage().get_text_bounded().strip())
+            if layer >= layer_min and held.get(index + 1, 0) < share * layer:
+                out.append(index + 1)
+        return out
+    finally:
+        doc.close()
 
 
 def qc_one(key: str, manifest: dict) -> QcRow:
@@ -104,6 +135,13 @@ def qc_one(key: str, manifest: dict) -> QcRow:
         else:
             flag = "likely_stub"
             notes.append(f"low B/page ({bpp:.0f}) — eyeball the body before declaring ok")
+
+    if flag == "ok" and tool == "marker":
+        lost = dropped_pages(key)
+        if lost:
+            flag = "dropped_pages"
+            notes.append(f"{len(lost)} page(s) with text in the PDF and almost none in the markdown: "
+                         + ", ".join(map(str, lost[:20])) + " — vision OCR the paper (or those pages)")
 
     return QcRow(
         key=key, pages=pages, md_kb=sz / 1024.0, bpp=bpp,

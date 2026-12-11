@@ -65,3 +65,41 @@ def render_jpeg_file(pdf_path, page_index: int, **kw) -> bytes | None:
         return render_jpeg(doc, page_index, **kw)
     finally:
         doc.close()
+
+
+def pdf_path(key: str):
+    """The PDF for a key: pdfs/{key}.pdf, else supplementary/{key}.pdf."""
+    from corpus.config import PDF_DIR, SUPP_PDF_DIR
+    for folder in (PDF_DIR, SUPP_PDF_DIR):
+        path = folder / f"{key}.pdf"
+        if path.is_file():
+            return path
+    raise FileNotFoundError(f"{key}: no PDF held under this key")
+
+
+def page_image(key: str, page: int, *, dpi: int = 200, max_edge: int = 2000):
+    """(path, pages in the PDF) of a cached JPEG of one whole page (1-based).
+
+    Cached in .runtime/cache/pages/{key}/ under a name that carries the PDF's
+    size and modification time, so a replaced PDF is rendered again.
+    """
+    import pypdfium2 as pdfium
+    from corpus.config import cache_dir
+    from corpus.io import atomic_write_bytes
+    source = pdf_path(key)
+    st = source.stat()
+    doc = pdfium.PdfDocument(str(source))
+    try:
+        count = len(doc)
+        if not 1 <= page <= count:
+            raise ValueError(f"{key}: page {page} is outside the PDF's {count} pages")
+        folder = cache_dir("pages") / key
+        target = folder / f"p{page:04d}-{dpi}dpi-{st.st_size}-{int(st.st_mtime)}.jpg"
+        if not target.exists():
+            folder.mkdir(parents=True, exist_ok=True)
+            for old in folder.glob(f"p{page:04d}-{dpi}dpi-*.jpg"):
+                old.unlink()
+            atomic_write_bytes(target, render_jpeg(doc, page - 1, dpi=dpi, max_edge=max_edge, quality=88))
+        return target, count
+    finally:
+        doc.close()

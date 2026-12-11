@@ -94,6 +94,8 @@ git mv markdown/{oldkey}.md markdown/{newkey}.md    # or mv
 [ -d pdf_images/{oldkey} ] && mv pdf_images/{oldkey} pdf_images/{newkey}   # gitignored
 [ -d .runtime/cache/vision/{oldkey} ] && \
   mv .runtime/cache/vision/{oldkey} .runtime/cache/vision/{newkey}    # gitignored, only if exists
+# Stored extractions (extractions/{oldkey}/), after the markdown has moved:
+./.runtime/venv/bin/python -c "from corpus import extract; extract.rename('{oldkey}', '{newkey}')"
 ```
 
 Then move the manifest state, through the manifest's lock (`corpus.manifest.update`, never a hand-written `json.dumps`, which also escapes diacritics):

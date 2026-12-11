@@ -29,9 +29,11 @@ web = ["fastapi>=0.115,<1", "uvicorn>=0.30,<1", "markdown2>=2.5,<3", "nh3>=0.2,<
 lang = ["langdetect>=1.0.9,<2"]
 images = ["pillow-heif>=0.20,<1", "numpy>=1.26,<3"]
 doc = ["markdownify>=0.13,<2"]
+# Spreadsheet supplements (corpus convert sheet): .xls and .xlsx readers.
+sheet = ["xlrd>=2,<3", "openpyxl>=3.1,<4"]
 # Optional PDF_BACKEND=pymupdf, kept for comparing backends. AGPL; off by default.
 pymupdf = ["pymupdf>=1.24"]
-all = ["open-paleo-corpus[vision,web,lang,images,doc]"]
+all = ["open-paleo-corpus[vision,web,lang,images,doc,sheet]"]
 dev = ["pytest>=8", "ruff>=0.6"]
 
 [project.scripts]

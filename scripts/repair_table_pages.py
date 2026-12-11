@@ -1,0 +1,236 @@
+#!/usr/bin/env python3
+# corpus-command: repair table-pages | replace pages whose tables are wrongly converted with a vision read
+"""
+Replace whole pages of a marker conversion with a vision read of the page
+image (`corpus repair table-pages --key K --pages 10,11,24`), for pages whose
+tables `corpus qc tables --judge` faults. Spends the API balance: about
+$0.02 to $0.05 a page.
+
+A run without --apply reads the pages (cached, so --apply costs nothing
+more) and reports, per page: the tables before and after, the verdict of the
+table judge on each new table (Sonnet), and how many of the new page's
+numbers are in the PDF's own text layer. --apply then writes the markdown
+and records the pages in the manifest's conversion notes.
+
+--pages SPEC       1-indexed PDF pages: "10-14, 24"
+--judged           instead of --pages: every page holding a table the judge
+                   calls damaged (runs the judge on all the paper's tables)
+--judge-model      for --judged: haiku or sonnet (default sonnet)
+--accept PAGES     with --apply, write these pages even though a new table
+                   is still judged damaged (after looking at the page image)
+
+A page whose new tables are still judged damaged is not written without
+--accept; it is listed, and the paper needs a person to look at that page.
+Only the text between a page's marker and the next is replaced, so edits to
+other pages survive. For a translated paper the pages are replaced in
+K.original.md and then translated again into K.md
+(`corpus convert retranslate`, about $0.02 a page more). Not for
+convert_spread.py keys, whose markers are book pages.
+"""
+from __future__ import annotations
+
+import argparse
+import asyncio
+import re
+import subprocess
+import sys
+from datetime import date
+from pathlib import Path
+
+from corpus import manifest, models, table_judge, tables
+from corpus.supplementary import resolve_parent
+from corpus.config import MD_DIR, SUPP_MD_DIR, VISION_CACHE, load_env
+from corpus.io import atomic_write_text
+from corpus.keys import nfc
+from corpus.pages import MARKER
+from corpus.pdf.render import pdf_path, render_jpeg_file
+from corpus.vision.ocr import ocr_one_page, select_prompt
+
+CONTEXT = ("This page is being re-read because its tables were converted wrongly. Reproduce every table with one "
+           "printed row per table row and every cell exactly as printed, in its own column; keep leader dots out. "
+           "A measured section (numbered or lettered beds with thicknesses at the right) is a table of two or more "
+           "columns: bed text, then each thickness column. Text set in two columns is prose, read down the left "
+           "column and then the right: never pair lines across the columns. Use an HTML table only when cells are "
+           "merged across rows or columns.")
+NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
+
+
+def page_spec(spec: str) -> list[int]:
+    out: list[int] = []
+    for part in spec.split(","):
+        part = part.strip()
+        if "-" in part:
+            a, b = part.split("-", 1)
+            out += range(int(a), int(b) + 1)
+        elif part:
+            out.append(int(part))
+    return sorted(set(out))
+
+
+def page_span(text: str, page: int) -> tuple[int, int] | None:
+    marks = list(MARKER.finditer(text))
+    for i, m in enumerate(marks):
+        if int(m.group(1)) == page:
+            return m.end(), marks[i + 1].start() if i + 1 < len(marks) else len(text)
+    return None
+
+
+def next_marker(text: str, page: int) -> int | None:
+    """The page number of the marker after `page`'s; None when it is the last."""
+    marks = [int(m.group(1)) for m in MARKER.finditer(text)]
+    at = marks.index(page) if page in marks else -1
+    return marks[at + 1] if 0 <= at < len(marks) - 1 else None
+
+
+def numbers_in_layer(new: str, layer: str) -> tuple[int, int]:
+    """(numbers of two or more digits in the new text, how many of them the
+    PDF text layer also has). Low agreement on a born-digital layer means the
+    vision read changed numbers; on a scan layer it is only a hint."""
+    have = set(NUMBER.findall(layer))
+    mine = [n for n in NUMBER.findall(re.sub(r"<[^>]+>", " ", new)) if len(n.replace(",", "").replace(".", "")) >= 2]
+    return len(mine), sum(n in have for n in mine)
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--key", required=True)
+    ap.add_argument("--pages")
+    ap.add_argument("--judged", action="store_true")
+    ap.add_argument("--judge-model", choices=("haiku", "sonnet"), default="sonnet")
+    ap.add_argument("--accept", default="")
+    ap.add_argument("--apply", action="store_true")
+    args = ap.parse_args()
+    key = nfc(args.key)
+    path = MD_DIR / f"{key}.md"
+    translated = (MD_DIR / f"{key}.original.md").is_file()
+    if translated:                          # the conversion is the original; its translation follows below
+        path = MD_DIR / f"{key}.original.md"
+    entries = manifest.load(track=False)
+    supplement = None                       # (parent, name) when the key is a supplement, {parent}-{name}
+    if not path.is_file():
+        path = SUPP_MD_DIR / f"{key}.md"
+        supplement = resolve_parent(key, entries.keys())
+        if not path.is_file() or not supplement:
+            sys.exit(f"{key}: no markdown under this key or supplement name")
+    text = path.read_text(encoding="utf-8")
+    judge_model, think = (models.HAIKU, True) if args.judge_model == "haiku" else (models.SONNET, False)
+    spent = 0.0
+    if args.judged:
+        found = [{"key": key, "page": t["page"], "table": text[t["start"]:t["end"]]} for t in tables.find(text) if t["page"]]
+        before = table_judge.judge_all(found, judge_model, think=think)
+        spent += table_judge.spent(before)
+        pages = sorted({v["page"] for v in before if v["verdict"] == "damaged"})
+    elif args.pages:
+        pages = page_spec(args.pages)
+    else:
+        ap.error("give --pages or --judged")
+    if not pages:
+        print(f"{key}: no page to repair")
+        return 0
+    prompt, prompt_id = select_prompt(entries, supplement[0] if supplement else key, CONTEXT)
+    prompt_id += "+tables-v1"
+    cache_dir = VISION_CACHE / key / "table-pages"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    load_env()
+    import anthropic
+    import pypdfium2 as pdfium
+
+    pdf = pdf_path(key)
+    doc = pdfium.PdfDocument(str(pdf))
+    layers = {p: doc[p - 1].get_textpage().get_text_bounded() if 0 < p <= len(doc) else "" for p in pages}
+    page_total = len(doc)
+    extra_layers = {}
+    for p in pages:                          # the pages after one whose following marker is missing
+        follows = next_marker(text, p)
+        if follows != p + 1:
+            for q in range(p + 1, min(follows or page_total + 1, page_total + 1)):
+                extra_layers[q] = doc[q - 1].get_textpage().get_text_bounded()
+    doc.close()
+
+    async def read_all() -> dict[int, dict]:
+        client = anthropic.AsyncAnthropic()
+        gate = asyncio.Semaphore(3)
+
+        async def one(page: int):
+            async with gate:
+                jpeg = render_jpeg_file(pdf, page - 1, dpi=150)
+                try:
+                    return page, await ocr_one_page(client, models.SONNET, prompt, prompt_id, page - 1, jpeg, cache_dir)
+                except Exception as error:                          # noqa: BLE001 - report the page, go on
+                    return page, {"error": str(error)[:200]}
+        return dict(await asyncio.gather(*(one(p) for p in pages)))
+
+    reads = asyncio.run(read_all())
+    spent += sum(models.cost(models.SONNET, r.get("input_tokens", 0), r.get("output_tokens", 0),
+                             r.get("cache_read", 0), r.get("cache_write", 0))
+                 for r in reads.values() if not r.get("cached_hit") and "error" not in r)
+    new_tables = [{"key": key, "page": p, "table": r["markdown"][t["start"]:t["end"]]}
+                  for p, r in reads.items() if "error" not in r for t in tables.find(r["markdown"])]
+    after = table_judge.judge_all(new_tables, models.SONNET) if new_tables else []
+    spent += table_judge.spent(after)
+    accepted = set(page_spec(args.accept))
+    write, held = [], []
+    for page in pages:
+        read, span = reads[page], page_span(text, page)
+        if "error" in read or span is None:
+            print(f"  p. {page}: NOT READ ({read.get('error', 'no page marker in the markdown')})")
+            held.append(page)
+            continue
+        follows = next_marker(text, page)
+        if follows != page + 1 and page < page_total and any(len(extra_layers.get(q, "")) > 600 for q in range(page + 1, follows or page_total + 1)):
+            # hattori2021a: marker filed pages 77-83 under the marker of page 76, and replacing "page 76" removed them
+            print(f"  p. {page}: NOT WRITTEN (the markdown has no marker for the following page, so text of later pages "
+                  f"is filed under this one and would be lost: reconvert the paper or add the markers first)")
+            held.append(page)
+            continue
+        old = text[span[0]:span[1]]
+        verdicts = [v for v in after if v["page"] == page]
+        bad = [v for v in verdicts if v["verdict"] in ("damaged", "error", "unclear")]
+        total, shared = numbers_in_layer(read["markdown"], layers[page])
+        print(f"  p. {page}: tables {len(tables.find(old))} -> {len(verdicts)}; "
+              f"{len(old)} -> {len(read['markdown'])} characters; "
+              + (f"numbers in the text layer {shared}/{total}; " if len(NUMBER.findall(layers[page])) >= 5
+                 else "no numbers in this page's text layer to compare; ")
+              + ("new tables: " + ", ".join(v["verdict"] for v in verdicts) if verdicts else "no table in the new read"))
+        for v in bad:
+            print(f"      STILL {v['verdict']}: {v['reason'][:240]}")
+        (held if bad and page not in accepted else write).append(page)
+    print(f"{key}: {len(write)} pages to write, {len(held)} held back {held if held else ''}; spent ${spent:.2f}")
+    if not args.apply:
+        print("dry run: --apply writes the pages")
+        return 1 if held else 0
+    for page in sorted(write, reverse=True):
+        a, b = page_span(text, page)
+        text = text[:a] + "\n\n" + reads[page]["markdown"].strip() + "\n\n" + text[b:]
+    atomic_write_text(path, text)
+    note = "" if not write else (f"pages {', '.join(map(str, write))} replaced by vision reads (claude-vision, {date.today().isoformat()}): "
+            "tables wrongly converted by marker")
+
+    def record(m: dict) -> None:
+        conv = (m[supplement[0]].setdefault("supplementary", {}).setdefault(supplement[1], {}) if supplement
+                else m[key].setdefault("conversion", {}))
+        conv["notes"] = "; ".join(x for x in (conv.get("notes"), note) if x)
+        conv["table_pages_repaired"] = sorted(set(conv.get("table_pages_repaired") or []) | set(write))
+        if held:
+            conv["table_pages_unresolved"] = sorted(held)
+        else:
+            conv.pop("table_pages_unresolved", None)
+        left = sorted(set((conv.get("table_check") or {}).get("damaged_table_pages") or []) - set(write))
+        if write and (conv.get("table_check") or {}).get("action") in (None, "clean", "damaged pages found", "pages repaired"):
+            # what `corpus report outstanding` reads; a batch's held or blocked verdict is left alone
+            conv["table_check"] = {"at": date.today().isoformat(), "action": "damaged pages found" if left else "pages repaired",
+                                   "by": "repair table-pages", **({"damaged_table_pages": left} if left else {}),
+                                   **({"held_back": sorted(held)} if held else {})}
+    if write or held:
+        manifest.update(record)
+    if translated and write:
+        done = subprocess.run([sys.executable, str(Path(__file__).parent / "convert_retranslate.py"), "--key", key,
+                               "--pages", ",".join(map(str, write)), "--apply"], capture_output=True, text=True)
+        print((done.stdout + done.stderr).strip()[-1500:])
+        if done.returncode:
+            return 1
+    return 1 if held else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

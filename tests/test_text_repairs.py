@@ -187,3 +187,26 @@ def test_symbols_replace_markers_hyphen_but_not_a_list_bullet(monkeypatch):
     new, res = tool.repair(Doc(), md, "k")
     assert "77 ± 2 Ma" in new and "- Lindsay E. Zanno" in new
     assert res["applied"] == 1
+
+
+def test_symbols_name_a_glyph_from_the_subset_on_its_own_page(monkeypatch):
+    """A stitched volume holds several subsets of one font, each numbering its
+    glyphs differently; code 2 is C14 (°) in one subset and C6 (±) in another."""
+    from corpus.repair import symbols as tool
+    maps = {"AAAAAA+AdvP4C4E74": {2: "C14"}, "BBBBBB+AdvP4C4E74": {2: "C6"}}
+    monkeypatch.setattr(tool, "font_differences", lambda path: maps)
+    monkeypatch.setattr(tool, "page_font_bases", lambda path: [
+        {"AAAAAA+AdvP4C4E74"}, {"BBBBBB+AdvP4C4E74"}, set(maps)])
+    span = {"font": "AdvP4C4E74", "chars": [{"c": "\x02"}]}
+
+    class Doc:
+        def __len__(self):
+            return 3
+
+        def text(self, pno):
+            return ["cooling of about 4\x02C", "age of 66.0 Ma (\x02 0.1)", "ages 1\x022"][pno]
+
+        def rawdict(self, pno):
+            return {"blocks": [{"lines": [{"spans": [span]}]}]}
+    names = [o["name"] for o in tool.occurrences(Doc(), "x.pdf")]
+    assert names == ["C14", "C6", None]   # page 3 has both subsets: left unnamed

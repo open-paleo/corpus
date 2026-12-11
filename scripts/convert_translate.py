@@ -182,6 +182,88 @@ INVENTED_HEADING_RE = re.compile(
     re.I)
 
 
+# A line in which the model announces that it is starting over ("Let me give
+# the translation properly:", "I'll render this in English:", "Output:"). What
+# precedes it in the chunk is a discarded attempt: the source fragment echoed,
+# half a translation, notes to itself. Seen where a page opens mid-sentence.
+RESTART_RE = re.compile(
+    r"(?:(?:Wait\b|Let me\b|I(?:'ll| will| need to| must| should)\b|Correction\b|\(?Correct(?:ed|ing)\b)[^\n]{0,160}"
+    r"(?:translat|render|output|correct|restate|redo|English|properly|start over|try again)[^\n]{0,120}[:.]"
+    r"|Here is the (?:\w+ )?translation:|Output:)", re.I)
+
+
+def drop_false_start(paras: list[str], src: str = "") -> tuple[list[str], str | None]:
+    """`paras` without a discarded first attempt around a restart line among
+    the first ten paragraphs. Dropped: the restart line; the paragraphs
+    before it that echo the source or whose ending recurs after it (the
+    attempt being redone); source echoes and a bare "Translation:" right
+    after it. A paragraph before it that is neither stays: it is real text."""
+    from corpus.quotes import folded
+    squeeze = lambda x: re.sub(r"\s+", " ", x).strip()                    # noqa: E731
+    at = next((j for j, p in enumerate(paras[:10]) if RESTART_RE.fullmatch(p.strip()) and p.strip() not in src), None)
+    if at is None:
+        return paras, None
+    source = folded(src)
+    after = squeeze(" ".join(paras[at + 1:]))
+    echo = lambda p: bool(source) and len(folded(p)) >= 12 and folded(p)[:30] in source   # noqa: E731
+    common = {"the", "of", "and", "in", "is", "to", "a", "with", "on", "that", "are", "by", "from", "it", "as", "at", "which", "this"}
+
+    def english(p: str) -> bool:           # a paragraph left in the source language is part of the false start
+        words = re.findall(r"[a-z]+", p.lower())
+        return len(words) < 6 or sum(w in common for w in words) / len(words) >= 0.08
+    first = at
+    while first > 0:
+        p = squeeze(paras[first - 1])
+        if echo(p) or p[-60:] in after or p == "---" or p.endswith("...") or not english(p):
+            first -= 1
+        else:
+            break
+    if first > 0 and not source and first == at:
+        first = 0 if sum(len(p) for p in paras[:at]) < len(after) else at   # no source to compare: the old rule
+    last = at + 1
+    while last < len(paras) - 1 and (echo(paras[last]) or re.fullmatch(r"(?:Translation|Output):", paras[last].strip())):
+        last += 1
+    return paras[:first] + paras[last:], paras[at].strip()[:60]
+
+
+LABEL_RE = re.compile(r"(?:→\s*)?(?:Translat(?:ion|ed|e)|Output|English)\s*:?\.?", re.I)
+
+
+def drop_echoed_opening(paras: list[str], src: str) -> tuple[list[str], str | None]:
+    """`paras` without source text echoed at the top: the model copies the
+    fragment a page opens with (sometimes ending "→ translate."), may write
+    "Translation:", and then translates it. Dropped only when the first
+    paragraph is the source's own opening, is not English, and what remains
+    is still about as long as the source, so the fragment's translation is
+    there. No wording is needed to recognise it."""
+    from corpus.quotes import folded
+    source = folded(src)
+    common = {"the", "of", "and", "in", "is", "to", "a", "with", "on", "that", "are", "by", "from", "it", "as", "at", "which", "this"}
+
+    def foreign_echo(p: str, opening: bool) -> bool:
+        f = folded(re.sub(r"→\s*translate\.?\s*$", "", p.strip(), flags=re.I))
+        words = re.findall(r"[^\W\d_]+", p.lower())
+        if len(f) < 25 or len(words) < 5 or sum(w in common for w in words) / len(words) >= 0.08:
+            return False
+        if p.lstrip().startswith(("#", "|", "<", "!", "[", ">", "*", "-")) or re.search(r"(?<!\d)(1[5-9]|20)\d\d(?!\d)|@", p):
+            return False                    # a heading, a reference, an address: these pass through untranslated
+        return source.startswith(f[:40]) if opening else f[:40] in source
+    n = 0
+    while n < len(paras) - 1 and n < 4 and foreign_echo(paras[n], n == 0):
+        n += 1
+    if not n:
+        return paras, None
+    labelled = bool(LABEL_RE.fullmatch(paras[n].strip())) or bool(re.search(r"→\s*translate\.?\s*$", paras[n - 1], re.I))
+    rest = paras[n + 1:] if LABEL_RE.fullmatch(paras[n].strip()) else paras[n:]
+    # without a label, only a fragment that opens mid-sentence, followed by a translation that does too
+    if not labelled and not (n == 1 and paras[0].lstrip()[:1].islower() and rest and rest[0].lstrip()[:1].islower()):
+        return paras, None
+    cjk = len(re.findall(r"[一-鿿぀-ヿ가-힯]", src))
+    if sum(len(p) for p in rest) < 0.75 * (len(src) - cjk):
+        return paras, None
+    return rest, paras[0].strip()[:60]
+
+
 def clean_chunk_opening(src: str, tr: str) -> tuple[str, list[str]]:
     """Undo what the model adds at the top of a chunk that starts mid-page.
 
@@ -195,6 +277,12 @@ def clean_chunk_opening(src: str, tr: str) -> tuple[str, list[str]]:
     notes: list[str] = []
     s = src.lstrip()
     paras = tr.strip().split("\n\n")
+    paras, echoed = drop_echoed_opening(paras, src)
+    if echoed:
+        notes.append(f"dropped the source's opening echoed {echoed!r}")
+    paras, restart = drop_false_start(paras, src)
+    if restart:
+        notes.append(f"dropped a discarded first attempt ending {restart!r}")
     if not s.startswith(("#", "---")):
         while paras:
             p = paras[0].strip()

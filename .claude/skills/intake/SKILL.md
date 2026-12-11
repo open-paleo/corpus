@@ -239,6 +239,51 @@ If output reports `partial=N` for any key, individual pages were content-filter 
 
 It tries the intact page first, then cuts it only where there is no text (at a two-column page's gutter, and at blank rows), so no pieces overlap and nothing is stitched or duplicated. The first run saves a candidate and prints measurements only: word counts against the PDF's text layer, the longest repeated passage, and the headings in order. **Never print the recovered page text into the conversation**: the content filter applies to your own output too, and echoing a blocked page re-trips it. Read the measurements; a word count well off the text layer, a long repeat or headings out of order mean a bad cut. For a single-column page pass `--columns 1`; for a two-column page whose gutter is not detected, `--columns 2`; `--fresh` discards a saved candidate and OCRs again. `--apply` writes the page into the markdown and a cache entry, so a later `convert vision` run reuses it instead of re-blocking. Known limit: ink that crosses the gutter partway down a page (a figure edge, a stray mark) can still start a full-width band and swap a few lines between the columns; the headings check catches a large swap, not a small one.
 
+## 7b. Verify every table (all conversion paths)
+
+Marker converts tables wrongly often enough that every table of a new paper
+is checked against its page before the paper is indexed: on old scans most
+tables fail, on born-digital papers about a quarter, and a few vision tables
+do too. Nothing structural gives the damage away (a shifted row of dates is a
+well-formed table), so a model compares each table with the page image.
+Run this after all conversion (§4/§5/§7) and **before** translation (§8),
+since a repair changes the source text:
+
+```bash
+# every table of every paper in the batch, whatever it holds; ~$0.012 a table
+./.runtime/venv/bin/corpus qc tables --keys-file /tmp/intake_keys.txt --judge-all --judge-model sonnet
+# per paper with a table judged damaged: read the pages again and re-judge
+./.runtime/venv/bin/corpus repair table-pages --key KEY --judged            # dry run: reads, reports
+./.runtime/venv/bin/corpus repair table-pages --key KEY --judged --apply
+```
+
+- `intake_qc.py` (§6) also flags `dropped_pages`: PDF pages with text that
+  marker left empty, often a whole-page table. Add those pages to the repair
+  (`--pages 12,40`), or convert the paper whole.
+- **Convert the whole paper by vision instead** (set `vision_ocr_needed`, §7,
+  with the table instructions as `--extra-context`; they are `CONTEXT` in
+  `scripts/repair_tables_batch.py`) when the text layer is a scan's OCR, when
+  pages were dropped in number, or when more than about a third of the pages
+  have a damaged table. It costs about $0.02 a page against $0.05-0.08 for a
+  repaired table page, and it also cures misread letters in names, which the
+  table check cannot see. Judge the tables again afterwards.
+- `repair table-pages` writes only pages whose new tables pass the judge. It
+  prints `numbers in the text layer N/M` per page: on a born-digital paper a
+  low share means the vision read changed numbers, so look at the page.
+- **A page that still fails** is held back and listed. Look at the page image
+  (`corpus page image --key K --page N`) and the judge's reason: the judge
+  sees one table and its page, so a line printed just above a table, or a
+  table continued from the previous page, can read as "missing". If the read
+  is right, `--accept N`; if one cell is wrong, correct it in the cached read
+  (`.runtime/cache/vision/KEY/table-pages/`) and `--accept N`. If it cannot be
+  made right, leave it: the manifest keeps the page in
+  `conversion.table_pages_unresolved`, `corpus extract run` names those pages
+  in every result for the paper, and you list them, with the judge's reason,
+  in the commit message and the final summary.
+- A translated paper is judged in its original; repair before translating.
+- Cost: nothing for a paper without tables; typically $0.10-0.30 and one to
+  three minutes for a paper with tables; a table-heavy scan a few dollars.
+
 ## 8. Translate non-English bodies
 
 For language-audit hits that are real non-English content (not CID garbage):
@@ -292,6 +337,16 @@ orphan-list churn at `/refresh-bib`.
     `"\n\n---\n\n"`, write `markdown/supplementary/{stem}.md`, and record the
     result on `manifest[parent]["supplementary"][name]` (`tool="claude-vision"`)
     through `corpus.manifest.update`, not a top-level conversion block.
+4c. **Convert (spreadsheet, Word)** — a `.xls`/`.xlsx` supplement:
+    `corpus convert sheet --stem {parent}-{name}` (dry run: lists the sheets,
+    which it takes for charts, and the page images a chart needs), then
+    `--apply`. A chart sheet is also drawn into `supplementary/{stem}-chart.pdf`;
+    look at one page (`corpus page image --key {stem}-chart --page 1`) before
+    committing, and pass `--header-rows N` when the heading rows do not repeat.
+    A `.doc`/`.docx` supplement goes through `convert_doc.doc_to_markdown`
+    into `markdown/supplementary/{stem}.md`, recorded with
+    `tool="textutil-markdownify"`; check numbered lists (see the conversion
+    notes, "Word files"). The original file stays in `supplementary/`.
 5. **QC** — `intake_qc.py`/`qc_scan.py`/`qc_languages.py`
    iterate manifest keys, so they won't see supplementary stems — **eyeball the
    markdown by hand**. `clean_frontmatter.py --key {stem}` still works on the
@@ -457,6 +512,7 @@ PDF in pdfs/ but not in manifest acquired set, OR modified/untracked in git stat
 After conversion (Path A/D):
 ├── no text besides page markers, or <200 B/page over >10 pages → set vision_ocr_needed; rerun via §7
 ├── Body is cover-page boilerplate (T&F pattern) → set vision_ocr_needed; rerun via §7
+├── intake_qc `dropped_pages`, or a table judged damaged (§7b) → repair table-pages, or vision OCR the whole paper
 ├── qc_languages flag on English journal → marker CID-garbage; vision OCR
 └── qc_languages flag on actual non-English → translate via §8
 ```
@@ -465,6 +521,7 @@ After conversion (Path A/D):
 
 - Marker (text-layer): free, ~30-100 s/PDF.
 - Vision OCR (Sonnet 5.5, $2/$10 per MTok): ~$0.01-0.02/page. The script prints each run's cost.
+- Table check (§7b): Sonnet judge ~$0.012 a table; a repaired table page $0.05-0.08.
 - `corpus convert recover` (convert_recover.py): ~$0.05-0.15 per blocked page, from the number of pieces it takes.
 - `convert_translate.py` (Sonnet 5.5): ~$0.10-0.20 per typical paper (a 13-page German paper is about $0.16).
 
