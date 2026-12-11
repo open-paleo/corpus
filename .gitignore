@@ -51,3 +51,7 @@ manifest.json
 
 # npm dev tools for the web app's browser code (package.json)
 node_modules/
+
+# corpus.extract write lock (extractions/ itself is kept by a private archive
+# and never goes to the public repository: it quotes papers).
+extractions/.lock

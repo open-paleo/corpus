@@ -107,8 +107,11 @@ through `corpus.manifest.update()`. Scripts are resume-safe.
 | `corpus convert spread` | `convert_spread.py` | Vision OCR of scans whose pages are two-page book spreads, split at the gutter |
 | `corpus convert poster` | `convert_poster.py` | Vision OCR of a single-canvas conference poster, in tiles |
 | `corpus convert translate` | `convert_translate.py` | Translate non-English markdown (keeps `.original.md`) |
+| `corpus convert retranslate` | `convert_retranslate.py` | Translate again only the named pages of a translated paper from `K.original.md` into `K.md` (about $0.02 a page); `--fresh` for a page whose translation is itself faulty; without `--pages`, lists pages whose present text has no cached translation |
+| `corpus convert sheet` | `convert_sheet.py` | Spreadsheet supplements (.xls/.xlsx) → Markdown, a page marker per sheet, displayed values, merged ranges and hidden parts marked; a chart sheet is drawn as page images into its own supplement (`--stem {parent}-{name}`, dry run unless `--apply`) |
 | | `repair_cjk.py` | Correct vision-OCR'd Chinese/Japanese from a born-digital text layer |
 | `corpus repair all` | `corpus.repair` | All text-layer repairs in one pass (dry run unless `--apply`) |
+| `corpus repair page-markers` | `repair_page_markers.py` | Add `<!-- page N -->` markers to a conversion made before markers were written, each page placed by its own text (cached vision read, else the text layer); free, dry run unless `--apply` |
 | `corpus clean frontmatter` | `clean_frontmatter.py` | Publisher cover boilerplate |
 | `corpus clean running-heads` | `clean_running_heads.py` | Repeated page heads and feet (**review the list**) |
 | `corpus clean despace` | `clean_despace.py` | Rejoin OCR word splits (removes spaces only) |
@@ -125,7 +128,7 @@ through `corpus.manifest.update()`. Scripts are resume-safe.
 | `corpus qc languages` | `qc_languages.py` | Non-English bodies (`TRANSLATION_AUDIT.md`) |
 | `corpus qc spillover` | `qc_spillover.py` | Markdown holding a neighbouring article |
 | `corpus clean spillover` | `clean_spillover.py` | Cut neighbouring articles out of a Nature-style reprint (dry run unless `--apply`) |
-| `corpus qc translations` | `qc_translations.py` | Translations that lost content: short or cut-off chunks, model false starts |
+| `corpus qc translations` | `qc_translations.py` | Translations that lost or doubled content: short or cut-off chunks, model false starts, and per page a translation far longer than its source predicts (also the sign of page markers out of step), a long passage printed twice, a paragraph left untranslated |
 | `corpus qc control-glyphs` | `qc_control_glyphs.py` | What glyph each broken font's control codes draw; builds the map for `repair control_glyphs` |
 | `corpus qc symbol-glyphs` | `qc_symbol_glyphs.py` | Coordinate symbols a text layer hands back as the wrong character, with crops |
 | `corpus qc garbage` | `qc_garbage.py` | ASCII-looking OCR garbage the quality scan misses (`Ankylo8aurus`; `--near-miss` for `Ornlthlschia`) |
@@ -133,9 +136,24 @@ through `corpus.manifest.update()`. Scripts are resume-safe.
 | `corpus qc quotes` | `qc_quotes.py` | Quotations in a findings write-up checked against the markdown they cite |
 | `corpus qc specimen-ids` | `qc_specimen_ids.py` | Accession numbers inked on specimens in figure photos (vision; `/specimen-id-scan`) |
 | `corpus qc textlayer` | `qc_textlayer.py` | Vision output against the PDF's own text layer |
+| `corpus qc tables` | `qc_tables.py` | Tables whose structure suggests a wrong conversion; `--judge` asks a model whether each flagged table matches its page image, `--judge-all` every table (use this at intake: structure alone misses about a quarter of damaged tables) |
+| `corpus repair table-pages` | `repair_table_pages.py` | Replace whole pages of a marker conversion with a vision read (about $0.02-0.05 a page), re-judge the new tables; pages still judged damaged are held back unless `--accept`; a translated paper is repaired in its original and those pages translated again |
+| `corpus repair matrix-rows` | `repair_matrix_rows.py` | Rewrite character-matrix rows from a born-digital text layer, matched by taxon label (free); run after any vision read of a matrix page |
+| `corpus repair tables-batch` | `repair_tables_batch.py` | Clean-up of papers already held: judge every table, add pages marker dropped, replace damaged pages or convert the paper whole by vision; stops at `--budget` |
+| `corpus report outstanding` | `report_outstanding.py` | Conversion work still open, from the manifest: unresolved table pages, papers held for a decision, charts not transcribed, scan-OCR text layers, tables not yet checked |
 | `corpus index` | `index.py` | Build/refresh `index/papers.db` (incremental) |
 | `corpus search` | `search.py` | Query the index |
 | `corpus web` | `web.py` | Search, read and check papers in a browser: the text beside its PDF, kept on the same page (127.0.0.1:8765; `--open`) |
+| `corpus find` | `find.py` | Reading list for a set of names: which papers print them, how often, and the passages with their PDF page (passage index `index/passages.db`, refreshed on every query) |
+| `corpus quote check` | `quote_check.py` | Are the quotes on standard input verbatim in a paper, and on which page; `--context` adds the paragraph around each |
+| `corpus page image` | `page_image.py` | Render one whole PDF page to a cached JPEG and print its path |
+| `corpus supplements` | `supplements.py` | Per paper: the supplements held under it, and the sentences (with page) where it mentions supplementary material; files it names matched to held supplements; leads for supplements not held. No model call |
+| `corpus lookup` | `lookup.py` | Which paper is this: by DOI, or every manifest candidate for a reference-list entry, with its test and score |
+| `corpus extract run` | `extract_run.py` | Read a paper whole (one `claude -p` call per read on the subscription sign-in, no tools) for a question and subject; combine the reads, check every quote, store under `extractions/{key}/{id}/`. `--pages N,M` adds a read with those page images (it is given the paper's text too); `--pages N --image-only` a read given the images and no text, stored apart as an independent reading. A paper too long for one read is read in parts cut at page markers and stored as one extraction. Exit 0 all stored, 1 nothing stored, 4 some papers failed and the rest are stored, 3 usage limit |
+| `corpus extract show` / `find` | `extract_show.py`, `extract_find.py` | A paper's extractions, or every current one for a subject; stale, evicted and incomplete ones are never returned as current |
+| `corpus extract evict` / `strike` | `extract_evict.py`, `extract_strike.py` | Retire an extraction, or one statement (a struck quote arrives struck in later reads) |
+| `corpus extract cited-by` | `extract_cited_by.py` | The stored extractions whose statements cite a paper, by subject; matched when asked, so a newly added paper is found in earlier extractions |
+| `corpus extract recheck` | `extract_recheck.py` | Run today's quote and reference-entry checks over stored extractions and write what changed, with no model call |
 
 ## "I just added a PDF — now what?"
 

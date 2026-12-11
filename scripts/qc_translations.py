@@ -29,6 +29,16 @@ This script checks three things per key:
   3. **Model artefacts**: false starts ("Wait, I need to...", "Let me redo"),
      refusal and failure markers, and lines of untranslated source script.
 
+  4. **Per page, without relying on wording** (pages paired by their markers):
+     a page whose translation is much longer than the file's own ratio
+     predicts (`long-page`), a page that holds the same long passage twice
+     when its source does not (`repeat`), and a prose paragraph left in the
+     source language that is not one of a run (`source-para`; runs are
+     reference lists and quotations, which pass through untranslated). These
+     are the marks of a false start: the source fragment echoed, a first
+     attempt, then the translation again. They are reasons to read the page,
+     not findings.
+
 Usage:
     scripts/qc_translations.py              # every translated key
     scripts/qc_translations.py --key KEY
@@ -48,7 +58,8 @@ from pathlib import Path
 from corpus.config import MD_DIR
 from corpus.keys import key_arg
 from corpus.manifest import load as manifest_load
-from corpus.pages import strip
+from corpus.pages import MARKER, strip
+from corpus.quotes import folded
 from corpus.translate import (CACHE_DIR, CJK_LANGS, MAX_CHARS_PER_CHUNK, MAX_CHARS_PER_CHUNK_CJK,
                               chunk_cache_key, chunk_plan)
 
@@ -59,10 +70,126 @@ SOURCE_SCRIPTS = re.compile(r"[一-鿿぀-ヿ가-힯Ѐ-ӿ]")
 CJK_CHARS = re.compile(r"[一-鿿぀-ヿ가-힯]")
 ARTIFACTS = [
     re.compile(r"Wait, I need to", re.I),
-    re.compile(r"Let me (redo|start over|try again)", re.I),
+    re.compile(r"Let me (redo|start over|try again|give|provide|produce|output|correct this|restate)\b[^\n]{0,90}[:.]$", re.I | re.M),
+    re.compile(r"^(I'll render [^\n]{0,70}:|I need to give only the translation[^\n]*|I must output the translation only\.?|Output:)$", re.I | re.M),
     re.compile(r"^I (cannot|can't|will not) translate", re.I | re.M),
     re.compile(r"\[TRANSLATION (FAILED|REFUSED)"),
 ]
+
+
+COMMON = {"the", "of", "and", "in", "is", "to", "a", "with", "on", "that", "are", "by", "from", "it", "as", "at",
+          "which", "this", "was", "were", "for", "be", "or", "an"}
+LONG_PAGE = 1.6        # a page's translated/expected ratio against the file's median
+WINDOW = 150           # folded characters of a repeated passage
+
+
+def split_pages(text: str) -> list[tuple[int, str]]:
+    marks = list(MARKER.finditer(text))
+    return [(int(m.group(1)), text[m.end():marks[i + 1].start() if i + 1 < len(marks) else len(text)])
+            for i, m in enumerate(marks)]
+
+
+def english(text: str) -> bool:
+    words = re.findall(r"[a-z]+", text.lower())
+    return len(words) < 8 or sum(w in COMMON for w in words) / len(words) >= 0.08
+
+
+YEAR = re.compile(r"(?<!\d)(1[5-9]|20)\d\d(?!\d)")
+
+
+def prose(p: str) -> bool:
+    """Running text, as against an index, a reference, a taxon list, key
+    words or an address: mostly lower-case words, few digits, no markup."""
+    if p.lstrip().startswith(("|", "<", "#", "!", "[", ">", "*", "-")):
+        return False
+    words = re.findall(r"[^\W\d_]+", p)
+    return (len(words) >= 20 and sum(w[0].islower() for w in words) / len(words) >= 0.75
+            and len(re.findall(r"\d", p)) / len(p) < 0.03 and p.count("*") <= 4)
+
+
+def repeats(text: str, window: int = WINDOW) -> int:
+    """How many `window`-character passages of the folded text occur twice
+    (sampled every 25 characters), tables left out: their rows repeat."""
+    plain = folded("\n".join(line for line in text.splitlines() if not line.lstrip().startswith(("|", "<t"))))
+    first = {}
+    for i in range(0, max(0, len(plain) - window), 25):
+        first.setdefault(plain[i:i + window], i)
+    twice, i = 0, 0
+    while i < len(plain) - window:
+        at = first.get(plain[i:i + window])
+        if at is not None and at + window <= i:      # the same passage, earlier and not overlapping
+            twice += 1
+            i += window
+        else:
+            i += 1
+    return twice
+
+
+def repeated(tr: str, src: str, window: int = WINDOW) -> bool:
+    """Whether the translated page holds a passage twice that the source page
+    does not already print in English."""
+    plain = folded("\n".join(line for line in tr.splitlines() if not line.lstrip().startswith(("|", "<t"))))
+    source = folded(src)
+    first = {}
+    for i in range(0, max(0, len(plain) - window), 25):
+        first.setdefault(plain[i:i + window], i)
+    i = 0
+    while i < len(plain) - window:
+        piece = plain[i:i + window]
+        at = first.get(piece)
+        if at is not None and at + window <= i:
+            if piece[:60] not in source and piece[-60:] not in source:
+                return True
+            i += window
+        else:
+            i += 1
+    return False
+
+
+def page_flags(body: str, translated: str, k: float) -> list[str]:
+    """long-page, repeat and source-para flags, by page."""
+    src_pages, tr_pages = dict(split_pages(body)), dict(split_pages(translated))
+    flags, ratios = [], {}
+    for page, tr in tr_pages.items():
+        src = src_pages.get(page)
+        if src is None:
+            continue
+        cjk = len(CJK_CHARS.findall(src))
+        expected = len(src) - cjk + cjk * k
+        if expected >= 400:
+            ratios[page] = len(tr) / expected
+        # English printed in the source beside the other language (a bilingual
+        # abstract or caption) comes out twice and is no fault
+        if repeated(tr, src) and repeats(src, WINDOW // 2 if cjk > len(src) / 4 else WINDOW) == 0:
+            flags.append(f"repeat(p. {page})")
+        paras = [p for p in tr.split("\n\n") if p.strip() and p.strip() != "---"]
+        if cjk > len(src) / 4 or len(SOURCE_SCRIPTS.findall(src)) > len(src) / 4:
+            # another script: a paragraph left in it with no English beside it, not one of a run
+            left = [len(SOURCE_SCRIPTS.findall(p)) >= 40 and len(re.findall(r"[A-Za-z]", p)) < 20
+                    and not YEAR.search(p) for p in paras]                       # a year: a reference entry
+            if any(hit and not (j and left[j - 1]) and not (j + 1 < len(left) and left[j + 1]) for j, hit in enumerate(left)):
+                flags.append(f"source-para(p. {page})")
+            continue
+        source = folded(src)
+        # the page's opening fragment echoed: the usual start of a false start
+        opening = paras[0] if paras else ""
+        words = re.findall(r"[^\W\d_]+", opening)
+        if (len(paras) > 1 and 5 <= len(words) and not YEAR.search(opening) and "<sup>" not in opening and not opening.lstrip().startswith(("|", "<", "#", "!", "[", ">", "*"))
+                and sum(w[0].islower() for w in words) / len(words) >= 0.6
+                and sum(w.lower() in COMMON for w in words) / len(words) < 0.08
+                and len(folded(opening)) >= 25 and folded(opening)[:40] == source[:min(40, len(folded(opening)))]):
+            flags.append(f"source-para(p. {page})")
+            continue
+        foreign = [prose(p) and not english(p) and folded(p)[:40] in source for p in paras]
+        for j, hit in enumerate(foreign):
+            alone = not (j and foreign[j - 1]) and not (j + 1 < len(foreign) and foreign[j + 1])
+            if hit and alone and len(paras) > 1:
+                flags.append(f"source-para(p. {page})")
+                break
+    if len(ratios) >= 5:
+        med = statistics.median(ratios.values())
+        flags += [f"long-page(p. {page} {r / med:.1f}x)" for page, r in sorted(ratios.items()) if r > med * LONG_PAGE]
+    return flags
 
 
 def cache_entries(key: str) -> list[dict]:
@@ -116,6 +243,7 @@ def audit_key(key: str, src_lang: str | None, verbose: bool) -> dict:
     if src_chars > 400:
         res["flags"].append(f"source-script({src_chars})")
 
+    res["flags"] += page_flags(body, translated, CJK_EXPANSION_FALLBACK)
     entries = cache_entries(key)
     res["chunks"] = len(entries)
     if not entries:

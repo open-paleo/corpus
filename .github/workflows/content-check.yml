@@ -33,7 +33,7 @@ jobs:
             git ls-files > changed.txt
           fi
           bad=$(grep -E -i \
-            -e '^(pdfs|markdown|supplementary|source_images|pdf_images|condensed|index|census)/' \
+            -e '^(pdfs|markdown|supplementary|source_images|pdf_images|condensed|index|census|extractions)/' \
             -e '\.(pdf|png|jpe?g|gif|tiff?|jp2|webp|heic|heif|bmp|doc|docx|xls|xlsx|epub|djvu)$' \
             changed.txt | grep -v -E '(^|/)\.gitignore$' || true)
           if [ -n "$bad" ]; then

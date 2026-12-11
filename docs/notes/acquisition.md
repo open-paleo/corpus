@@ -69,6 +69,8 @@ djvulibre (`brew install djvulibre`) provides `ddjvu`, `djvutxt`, `djvused` and 
 For a key that is a chapter of a book you have as a PDF: find the page range (the PDF outline, or the Contents page plus one located chapter opener for the offset), cut it out with `corpus pdf extract-pages {key} {pages} --keep-source {path}` (on a copy placed at `pdfs/{key}.pdf`), and record where the book came from in the acquisition note. Identity traps:
 - Currie & Padian's *Encyclopedia of Dinosaurs* (1997) is not Glut's *Dinosaurs: The Encyclopedia* (1997).
 - *The Dinosauria* puts all references in back matter, so its chapters have no reference lists.
+- A PDF outline can point a varying number of pages away from the chapter openers (*The Dinosauria*, 2nd ed.: up to two pages off). Take the boundaries from the Contents page and an offset checked at several running heads (there, PDF page = printed page + 18 throughout), and read the first and last page of each cut.
+- When every chapter of a book is held under its own key, list them on the book's manifest entry as `chapters` and cut the book's markdown down to the pages outside them, so no sentence is held twice.
 - A key can point at a whole edited volume when the citing record means one chapter; that needs a fix in the bib, not an extraction.
 - HTML pages exported to PDF have no bookmarks and no constant page offset; map pages from the printed page markers in the text, and check the extract by its text, not only its page count.
 - Old scanned books often have garbage OCR layers and need vision, not marker.
@@ -105,6 +107,9 @@ the published PDF; for figures, extract from the PDF instead.
 
 ### Crossref matching: strip JATS tags and score title against title
 Crossref titles carry `<i>...</i>` around taxon names; dropping punctuation without removing tags leaves stray `i` words and rejects correct top hits, so strip `<[^>]{1,40}>` first. Compare Crossref's title to the title parsed out of the citation, not to a citation prefix that starts with the authors. When parsing a title out of a citation, don't split on the first `". "` (initials, `gen. nov.`). A title-only retry is safe for entries `query.bibliographic` can't match, as long as verification is unchanged. Don't loosen the year gate to rescue a match: it is what stops a wrong DOI. An accepted match still needs a look; the usual wrong ones are a short generic title matching another paper, a book review of the cited book, and a whole-volume DOI for a chapter.
+
+### SARIG (South Australia): the catalogue pages refuse, the API does not
+`catalog.sarig.sa.gov.au/document/...` and `/dataset/.../resource/...` pages return 403 to scripts and to some browsers alike (2026-12-01), and the Wayback Machine has no captures of record pages. The same catalogue's CKAN API answers a plain request: `https://catalog.sarig.sa.gov.au/api/3/action/package_show?id=rb8200092` (the id is the document number, lower case, no slash) returns the record, and each `resources[].url` is the PDF on a public Azure blob store (`demstedpprodaue12.blob.core.windows.net/mesac-public/...`), which downloads directly. Report Book PDFs there are CC BY 4.0. The old `sarigbasis.pir.sa.gov.au/WebtopEw/.../DDD/RB*.pdf` links now redirect to a landing page.
 
 ## Keeping sources
 

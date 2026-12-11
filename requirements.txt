@@ -17,6 +17,7 @@ cryptography==47.0.0
 distlib==0.4.0
 distro==1.9.0
 einops==0.8.2
+et_xmlfile==2.0.0
 fastapi==0.136.1
 filelock==3.29.0
 filetype==1.2.0
@@ -53,6 +54,7 @@ nodeenv==1.10.0
 numpy==2.4.4
 openai==1.109.1
 opencv-python-headless==4.11.0.86
+openpyxl==3.1.5
 packaging==26.2
 pdftext==0.6.3
 pikepdf==10.17.0
@@ -103,3 +105,4 @@ watchfiles==1.1.1
 wcwidth==0.6.0
 websockets==16.0
 wordfreq==3.1.1
+xlrd==2.0.2
