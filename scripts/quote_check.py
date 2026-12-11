@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # corpus-command: quote check | are these quotes verbatim in paper --key K, and on which page
+
 """
 Check quotations against one paper (`corpus quote check --key K`).
 
@@ -14,6 +15,10 @@ before and after, so a statement can be checked in place.
 
 A supplement is addressed as {parent}-{name}. Prints JSON. Exits 1 when the
 paper is not held; a quote that is not found is a result, not a failure.
+
+Each found quote carries "page" (the PDF page) and "printed_page", the number
+the paper prints there, with "printed_page_how": printed on the page itself,
+counted from neighbouring pages that print theirs, or not known (null).
 """
 from __future__ import annotations
 
@@ -21,6 +26,7 @@ import argparse
 import json
 import sys
 
+from corpus.printed import printed_page
 from corpus.keys import key_arg
 from corpus.quotes import check, context, paper_parts
 
@@ -54,6 +60,9 @@ def main() -> int:
         result = check(parts, quote)
         span = result.pop("span")
         row = {"quote": quote, **result}
+        if result.get("page"):               # the number the paper prints on that PDF page, and how it is known
+            there = printed_page(args.key, result["page"])
+            row["printed_page"], row["printed_page_how"] = there["printed"], there["how"]
         if args.context and span:
             row["context"] = context(by_label[result["in"]], span)
         results.append(row)

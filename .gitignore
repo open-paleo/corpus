@@ -55,3 +55,5 @@ node_modules/
 # corpus.extract write lock (extractions/ itself is kept by a private archive
 # and never goes to the public repository: it quotes papers).
 extractions/.lock
+# left by an extraction run while it makes its reads
+extractions/**/running.json

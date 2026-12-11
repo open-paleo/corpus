@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import fcntl
 import hashlib
+import os
 import json
 import re
 import unicodedata
@@ -368,9 +369,24 @@ BOOK_REFERENCES = "book references"
 NO_CONTEXT = "the subject now has context; this read was made without any"
 
 
+RUNNING = "running.json"                     # {"pid", "started"}, present while a run makes this extraction's reads
+
+
+def alive(pid) -> bool:
+    try:
+        os.kill(int(pid), 0)
+    except (OSError, TypeError, ValueError):
+        return False
+    return True
+
+
 def status(folder: Path, *, known: dict | None = None, subject: dict | None = None,
            context=NOT_GIVEN) -> dict:
-    """{"status": evicted | incomplete | superseded | stale | current, "reason", "date"} as of now.
+    """{"status": evicted | running | incomplete | superseded | stale | current, "reason", "date"} as of now.
+
+    "running": no result yet and the run making the reads is alive (it
+    leaves running.json in the folder while it works). "incomplete": no
+    result and no such run, so the same request should be run again.
 
     One extraction is current for a paper, question and subject: the newest
     complete one that is not evicted. An earlier one (made under other
@@ -390,6 +406,10 @@ def status(folder: Path, *, known: dict | None = None, subject: dict | None = No
     if evicted:
         return {"status": "evicted", "reason": evicted["reason"], "date": evicted["date"]}
     if result is None:
+        running = read_json(folder / RUNNING, None)
+        if running and alive(running.get("pid")):
+            return {"status": "running", "reason": f"its reads are being made now (started {running.get('started')}): "
+                                                   "wait for that run, do not run it again"}
         return {"status": "incomplete", "reason": "the reads did not all finish; run the same request again"}
     ident = request["identity"]
     known = known or latest()
@@ -807,6 +827,8 @@ def run(key: str, question: dict, subject: dict, context: list[str], *, pages: l
             if state["status"] == "current" and not again and answers(candidate):
                 folder = candidate
                 break
+            if state["status"] == "running" and same_text and depth_of(candidate) == settings["depth"]:
+                raise Problem(f"{key}: {candidate.name} is being read by another run; wait for it")
             if state["status"] == "incomplete" and same_text and depth_of(candidate) == settings["depth"]:
                 folder = candidate
                 break
@@ -831,9 +853,13 @@ def run(key: str, question: dict, subject: dict, context: list[str], *, pages: l
     prompts = [prompt.replace("{{paper}}", part["text"]) for part in parts] if parts else [full_prompt]
     ran = 0
     if not (folder / "result.json").is_file():
-        ran = text_reads(folder, key, question, subject, context, prompts, settings["reads"],
-                         settings["model"], settings["effort"],
-                         cut=[{k: v for k, v in part.items() if k != "text"} for part in parts] if parts else None)
+        store(folder / RUNNING, {"pid": os.getpid(), "started": now()})
+        try:
+            ran = text_reads(folder, key, question, subject, context, prompts, settings["reads"],
+                             settings["model"], settings["effort"],
+                             cut=[{k: v for k, v in part.items() if k != "text"} for part in parts] if parts else None)
+        finally:
+            (folder / RUNNING).unlink(missing_ok=True)
     if pages and image_only:
         listed = ", ".join(map(str, pages))
         bare = prompt.replace("{{paper}}", f"[The paper's text is not supplied for this read. Only the attached images of "

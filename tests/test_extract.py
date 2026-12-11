@@ -893,3 +893,62 @@ def test_an_image_only_read_gets_no_paper_text_and_is_stored_apart(root, monkeyp
     assert extract.run("smith2001a", QUESTION, SUBJECT, [], reads=1, pages=[2])["figure_reads"] == [[2]]
     with pytest.raises(extract.Problem):
         extract.run("smith2001a", QUESTION, SUBJECT, [], reads=1, image_only=True)
+
+
+def test_a_title_match_is_refused_when_pages_or_year_say_it_is_another_work():
+    from corpus import cite_match
+    title = "Magnetic polarity zonation and biostratigraphy of Late Cretaceous and Paleocene continental deposits, San Juan Basin, New Mexico"
+    manifest = {
+        "lucas1982z": {"in_bib": False, "acquisition": {"pdf_path": "x", "acquired_for":
+                       f"Lucas, S. G. and Schoch, R. M., 1982, Discussion: {title}: American Journal of Science, v. 282, p. 920-927."}},
+        "fassett2000z": {"in_bib": False, "acquisition": {"pdf_path": "x", "acquired_for":
+                         "Fassett, J. E., 2000, Geology and coal resources of the Fruitland Formation, Chapter Q, in Kirschbaum, M. A., "
+                         "eds., Geologic Assessment of Coal in the Colorado Plateau: Arizona, Colorado, New Mexico, and Utah: "
+                         "U.S. Geological Survey Professional Paper 1625-B, p. Q1-Q132."}}}
+    idx = cite_match.build_index(manifest, repo=__import__("pathlib").Path("/nonexistent"))
+
+    def accepted(entry):
+        return [r["key"] for r in cite_match.candidates(entry, idx) if r["accepted"]]
+    assert accepted(f"——, 1981, {title}: American Journal of Science, v. 281, p. 390–435.") == []
+    assert accepted(f"Lucas, S. G. and Schoch, R. M., 1982, Discussion of {title}: Am. Jour. Sci., v. 282, p. 920-927.") == ["lucas1982z"]
+    assert accepted(f"——, 1982, Discussion: {title}: Am. Jour. Sci., v. 282, p. 921-927.") == ["lucas1982z"]     # pages overlap
+    assert accepted("107. Fassett, J. E. in *Geologic Assessment of Coal in the Colorado Plateau: Arizona, Colorado, New Mexico, "
+                    "and Utah* (eds M. A. Kirschbaum) Q1-Q132 (U.S. Geological Survey Professional Paper 1625–B, 2000).") == ["fassett2000z"]
+    assert cite_match.first_surname("[Brown, B., 1910. The Cretaceous Ojo Alamo beds](http://x)") == "brown"
+
+
+def test_an_extraction_whose_reads_are_being_made_is_running_not_incomplete(root, monkeypatch):
+    import os
+    from corpus import extract, reader
+    seen = {}
+
+    def fake(system, prompt, schema, **options):
+        folder = extract.extraction_folders("smith2001a")[0]
+        seen["during"] = extract.status(folder)["status"]
+        with pytest.raises(extract.Problem):
+            extract.run("smith2001a", QUESTION, SUBJECT, [], reads=1)
+        return {"answer": ANSWERS[0], "model": "test-model"}
+
+    monkeypatch.setattr(reader, "read", fake)
+    out = extract.run("smith2001a", QUESTION, SUBJECT, [], reads=1)
+    folder = extract.folder_of("smith2001a", out["id"])
+    assert seen["during"] == "running" and out["status"] == "current" and not (folder / extract.RUNNING).exists()
+    (folder / "result.json").rename(folder / "result.kept")
+    extract.store(folder / extract.RUNNING, {"pid": 2 ** 22 + 12345, "started": "then"})       # a run that died
+    assert extract.status(folder)["status"] == "incomplete"
+    extract.store(folder / extract.RUNNING, {"pid": os.getpid(), "started": "then"})
+    assert extract.status(folder)["status"] == "running"
+
+
+def test_the_printed_page_is_read_from_page_edges_and_counted_across_a_page_that_prints_none(monkeypatch):
+    from corpus import printed
+    pages = {1: ["A TITLE", "text"], 2: ["372 SULLIVAN AND LUCAS", "text"], 3: ["THE KIRTLANDIAN 373", "text"],
+             4: ["374 SULLIVAN AND LUCAS", "text"], 5: ["a plate", "12"], 6: ["04", "text"], 7: ["text", "377"]}
+    monkeypatch.setattr(printed, "edge_lines", lambda key: pages)
+    printed.offsets.cache_clear()
+    assert printed.printed_page("k", 3)["printed"] == "373" and printed.printed_page("k", 3)["how"] == "printed on the page"
+    five = printed.printed_page("k", 5)
+    assert five["printed"] == "375" and "both sides" in five["how"]
+    assert printed.printed_page("k", 6)["printed"] == "376"          # "04" is a misread, not page 4
+    assert printed.printed_page("k", 1)["printed"] == "371" and "after it only" in printed.printed_page("k", 1)["how"]
+    printed.offsets.cache_clear()

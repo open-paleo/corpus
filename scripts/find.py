@@ -15,7 +15,9 @@ a name not in the list.
                per line). Each is reported even when no name matches, and the
                ones the corpus does not hold are listed under coverage.
 --only-cited   report only the papers in --keys: "does paper K print this
-               name, and how often".
+               name, and how often". This is how to restrict a search to a
+               keys file: --keys alone restricts nothing, it only marks which
+               of the papers found are already cited.
 --max-passages N   passages printed per paper (default 20; counts are total).
 
 A passage is a paragraph, or one item of a list. Each says whether it lies

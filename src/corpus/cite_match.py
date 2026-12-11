@@ -159,7 +159,7 @@ def build_index(manifest: dict, repo=None) -> dict:
         for f in forms:
             if len(norm(f)) >= 30:
                 titles.append((f, k, pdf, yr))
-    first_author, by_pages = {}, {}
+    first_author, by_pages, pages_of, volumes = {}, {}, {}, {}
     for k, v in manifest.items():
         c = v.get("citation") or {}
         au = c.get("author") or ""
@@ -172,9 +172,17 @@ def build_index(manifest: dict, repo=None) -> dict:
         first_author[k] = norm(au.split(",")[0].split(";")[0]) or first_surname(af) or _key_surname(k)
         pr = _page_range(c.get("pages") or "") or (_page_ranges(af)[-1] if af and _page_ranges(af) else None)
         yr = str(v.get("year") or c.get("year") or "") or _key_year(k)
+        if pr:
+            pages_of[k] = pr
         if pr and first_author[k] and yr:
             by_pages.setdefault((first_author[k], pr), []).append(
                 (k, bool((v.get("acquisition") or {}).get("pdf_path")), yr))
+        # The volume a chapter is in: the bib's booktitle, or for a stub the
+        # whole citation it was acquired for (the volume is somewhere in it).
+        volume = norm(c.get("booktitle") or "") or (norm(af) if af and re.search(r"\bin\b|\beds?\b", af, re.I) else "")
+        if len(volume) >= 30 and first_author[k] and yr:
+            volumes.setdefault((first_author[k], yr), []).append(
+                (k, bool((v.get("acquisition") or {}).get("pdf_path")), volume, bool(norm(c.get("booktitle") or ""))))
     # Several entries can carry the same title: a renamed key left behind as
     # an orphan (maryankaosmolska1974a beside the held maryańska1974a), or a
     # cladogram-pass clade key (sereno1986marginocephalia beside sereno1986a).
@@ -182,7 +190,7 @@ def build_index(manifest: dict, repo=None) -> dict:
     # is stable, so manifest order still decides among equals.
     titles.sort(key=lambda row: not row[2])
     return {"by_doi": by_doi, "titles": titles, "first_author": first_author,
-            "by_pages": by_pages}
+            "by_pages": by_pages, "pages": pages_of, "volumes": volumes}
 
 
 _KEY = re.compile(r"^(\D+?)((?:1[5-9]|20)\d\d)[a-z]?$")
@@ -242,7 +250,7 @@ def first_surname(cite: str) -> str:
     """The entry's first author, past what a reference list puts before the
     name: emphasis marks ("**Bauer, C.M.** 1916"), a list marker, a number
     ("[12]", "12.")."""
-    m = re.match(r"(?:[\s*_>•-]|\[\d+\]|\(\d+\)|\d+[.)]\s)*([A-Z\u00C0-\u00DE][\w'\u2019-]+)", cite or "")
+    m = re.match(r"(?:[\s*_>•\[-]|\[\d+\]|\(\d+\)|\d+[.)]\s)*([A-Z\u00C0-\u00DE][\w'\u2019-]+)", cite or "")
     return norm(m.group(1)) if m else ""
 
 
@@ -345,6 +353,30 @@ def candidates(cite: str, idx: dict, doi: str | None = None, limit: int = 8) -> 
         return not (yr and cyears) or any(abs(int(yr) - int(y)) <= 1 for y in cyears)
 
     fs = first_surname(cite)
+    # Page ranges the entry prints, without what a link's address adds
+    # ("S0195-6671" read as pages 195-6671).
+    cite_pages = [tuple(map(int, r.split("-"))) for r in _page_ranges(re.sub(r"\]\([^)]*\)|https?://\S+", " ", cite))]
+
+    def clash(k, yr) -> str:
+        """Why a matching title is still not this paper, or "".
+
+        An entry that gives no author to compare (a dash for a repeated
+        author: "——, 1981, Magnetic polarity zonation ...") was accepted for
+        lucas1982z, the Discussion of that paper, which repeats its title.
+        Without an author the year must agree; and unless author and year
+        both agree, the entry's pages must overlap the paper's (overlap, not
+        equality: citing papers misprint a first or last page)."""
+        author = idx["first_author"].get(k, "")
+        agree = bool(fs and author and (fs in author or author in fs) and yr and yr in cyears)
+        held = idx.get("pages", {}).get(k)
+        if held and cite_pages and not agree:
+            a, b = map(int, held.split("-"))
+            if not any(x <= b and a <= y for x, y in cite_pages):
+                return "other pages"
+        if not fs and yr and cyears and yr not in cyears:
+            return "another year and no author to compare"
+        return ""
+
     for t, k, pdf, yr in idx["titles"]:
         nt = norm(t)
         # The same title under another first author and another year is a
@@ -354,12 +386,14 @@ def candidates(cite: str, idx: dict, doi: str | None = None, limit: int = 8) -> 
         if len(nt) >= 35 and nt[:50] in nc:
             if other:
                 offer(k, pdf, "title, but another first author and year", 0.8, False)
+            elif clash(k, yr):
+                offer(k, pdf, "title, but " + clash(k, yr), 0.8, False)
             else:
                 offer(k, pdf, "title", 1.0, True)
         elif len(nct) >= 30 and year_ok(yr):
             r = SequenceMatcher(None, nt, nct).ratio()
             if r >= NEAR_MISS:
-                offer(k, pdf, "similar title", r, r >= TITLE_FUZZ and not other)
+                offer(k, pdf, "similar title", r, r >= TITLE_FUZZ and not other and not clash(k, yr))
     for pr in _page_ranges(cite) if fs else []:
         for k, pdf, yr in idx["by_pages"].get((fs, pr), []):
             if year_ok(yr):
@@ -372,10 +406,29 @@ def candidates(cite: str, idx: dict, doi: str | None = None, limit: int = 8) -> 
     if len(part) >= 30 and fs:
         for t, k, pdf, yr in idx["titles"]:
             if year_ok(yr) and fs in idx["first_author"].get(k, "") and part in norm(t):
-                offer(k, pdf, "title inside the paper's title", 0.95, True)
+                offer(k, pdf, "title inside the paper's title", 0.95, not clash(k, yr))
     cw = _words(title_of(cite))
     if len(cw) >= 3:
         for t, k, pdf, yr in idx["titles"]:
             if year_ok(yr) and (not fs or fs in idx["first_author"].get(k, "")) and _is_subsequence(cw, _words(t)):
-                offer(k, pdf, "title words contained", 0.9, True)
+                offer(k, pdf, "title words contained", 0.9, not clash(k, yr))
+    # An entry with no article title ("Fassett, J. E. in Geologic Assessment
+    # of Coal in the Colorado Plateau ... (Professional Paper 1625-B, 2000)"):
+    # the first author, the year and the volume. Accepted only when it is
+    # that author's one chapter of the year in the volume.
+    # Tried only when no title or page test accepted anything.
+    for y in cyears if fs and not any(row["accepted"] for row in found.values()) else []:
+        same = []
+        for k, pdf, volume, exact in idx.get("volumes", {}).get((fs, y), []):
+            if clash(k, y) or (idx.get("pages", {}).get(k) and cite_pages):
+                continue                     # the entry prints pages: the page test has spoken
+            if exact:
+                shared = len(volume) if volume[:50] in nc else 0
+            else:
+                shared = SequenceMatcher(None, volume, nc, autojunk=False).find_longest_match(0, len(volume), 0, len(nc)).size
+            if shared >= 40:
+                same.append((k, pdf))
+        for k, pdf in same:
+            offer(k, pdf, "author, year and volume" + ("" if len(same) == 1 else f" ({len(same)} chapters share them)"),
+                  0.9 if len(same) == 1 else 0.7, len(same) == 1)
     return sorted(found.values(), key=lambda row: (not row["accepted"], -row["score"], row["key"]))[:limit]

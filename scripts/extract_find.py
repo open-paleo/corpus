@@ -13,7 +13,9 @@ List the extractions for a subject across all papers
              latest `extract run` for the subject is what counts
 --depth      only extractions made at this depth (full or tail); every row
              says which it is
---statements include each current extraction's statements
+--statements include each current extraction's statements (not the
+             statements of image-only reads, which are kept apart: see them
+             with `corpus extract show --key K`)
 --keys FILE  only these papers (JSON array or one per line); the ones with
              no current extraction are listed under "without_current"
 

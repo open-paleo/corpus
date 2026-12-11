@@ -110,7 +110,8 @@ def main() -> int:
                 by_kind[what]["serious"] += 1
             flagged.append({"key": key, "page": table["page"], "kind": what, "signs": marks, "tool": tool,
                             "rows": len(table["rows"]), "characters": table["end"] - table["start"],
-                            "opens": " | ".join(table["rows"][0])[:120]})
+                            "opens": " | ".join(table["rows"][0])[:120],
+                            "table_check": ((entries.get(key) or {}).get("conversion") or {}).get("table_check")})
     if missing:
         print(f"no markdown for {len(missing)} of the keys given: " + ", ".join(missing[:40])
               + (" ..." if len(missing) > 40 else ""), file=sys.stderr)
@@ -130,7 +131,10 @@ def main() -> int:
     for key, count in serious.most_common(args.top):
         # the row's own tool: a supplement has no manifest entry of its own
         tool = next((row.get("tool") for row in flagged if row["key"] == key), None)
-        print(f"  {key:<28} {count:>4} tables on {len(pages[key]):>3} pages   {tool}")
+        # what a judge has already said of this paper's tables: the signs are printed whether or not it passed them
+        check = ((entries.get(key) or {}).get("conversion") or {}).get("table_check") or {}
+        said = f"   judged: {check['action']} ({check.get('at', '')})" if check.get("action") else "   not judged"
+        print(f"  {key:<28} {count:>4} tables on {len(pages[key]):>3} pages   {tool}{said}")
     verdicts = judged(to_judge, args.judge_model) if to_judge else []
     if args.judge_all:
         record_checks(examined, verdicts, args.judge_model)

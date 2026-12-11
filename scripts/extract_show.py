@@ -5,7 +5,8 @@ Print a stored extraction (`corpus extract show --key K [--id ID]`).
 
 Without --id: the paper's extractions, each with its status. With --id: the
 combined result, statements included. Status is worked out now:
-`evicted` (no statements are printed); `incomplete` (reads unfinished);
+`evicted` (no statements are printed); `running` (a run is making its reads now: wait, do not rerun);
+`incomplete` (reads unfinished and no run at work: run the request again);
 `superseded` (a newer extraction exists for the same question and subject);
 `stale` (the paper's folded text, the question's version or the subject's
 content has changed since the read; says how many quotes are still

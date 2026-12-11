@@ -3,7 +3,8 @@
 """
 For each paper: the supplements held under it, and the sentences where the
 paper mentions supplementary material (`corpus supplements --keys FILE`, or
-`--key K`, repeatable). No model call. Prints JSON.
+`--key K`, repeatable). No model call. Prints JSON. A supplement's own key
+({parent}-{name}) is answered by its parent's report, with "asked_as".
 
 Per paper:
 
@@ -62,6 +63,7 @@ from corpus import manifest, passages
 from corpus.config import ROOT
 from corpus.keys import nfc, validate
 from corpus.quotes import Part, paper_paths
+from corpus.supplementary import resolve_parent
 
 KIND = (r"tables?|figs?\.?|figures?|texts?|data ?sets?|data|files?|appendi(?:x|ces)|movies?|videos?|notes?|documents?|"
         r"methods|information|materials?")
@@ -277,7 +279,16 @@ def main() -> int:
     if not keys:
         ap.error("give --keys or --key")
     entries = manifest.load(track=False)
-    papers = [report(key, entries.get(key), args.max_passages) for key in keys]
+    asked: dict[str, list[str]] = {}         # a supplement's own key is answered by its parent's report
+    for key in keys:
+        parent = None if key in entries else resolve_parent(key, entries.keys())
+        asked.setdefault(parent[0] if parent else key, []).extend([key] if parent else [])
+    papers = []
+    for key, supplements in asked.items():
+        paper = report(key, entries.get(key), args.max_passages)
+        if supplements:
+            paper = {"key": key, "asked_as": supplements, **{k: v for k, v in paper.items() if k != "key"}}
+        papers.append(paper)
     summary = {"papers": len(papers), "not_held": [p["key"] for p in papers if not p["held"]],
                "with_supplements_held": sum(bool(p.get("supplements")) for p in papers),
                "mentioning_supplementary_material": sum(bool(p.get("mentions")) for p in papers),

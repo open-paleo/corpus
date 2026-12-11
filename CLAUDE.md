@@ -108,6 +108,7 @@ through `corpus.manifest.update()`. Scripts are resume-safe.
 | `corpus convert poster` | `convert_poster.py` | Vision OCR of a single-canvas conference poster, in tiles |
 | `corpus convert translate` | `convert_translate.py` | Translate non-English markdown (keeps `.original.md`) |
 | `corpus convert retranslate` | `convert_retranslate.py` | Translate again only the named pages of a translated paper from `K.original.md` into `K.md` (about $0.02 a page); `--fresh` for a page whose translation is itself faulty; without `--pages`, lists pages whose present text has no cached translation |
+| `corpus convert doc` | `convert_doc.py` | Word files (.doc/.docx) → Markdown via macOS `textutil` (Word for Macintosh 3-5 via libmwaw's `mwaw2html`); `--stem {parent}-{name}` converts a Word supplement with headings and page markers. macOS only |
 | `corpus convert sheet` | `convert_sheet.py` | Spreadsheet supplements (.xls/.xlsx) → Markdown, a page marker per sheet, displayed values, merged ranges and hidden parts marked; a chart sheet is drawn as page images into its own supplement (`--stem {parent}-{name}`, dry run unless `--apply`) |
 | | `repair_cjk.py` | Correct vision-OCR'd Chinese/Japanese from a born-digital text layer |
 | `corpus repair all` | `corpus.repair` | All text-layer repairs in one pass (dry run unless `--apply`) |
@@ -148,6 +149,7 @@ through `corpus.manifest.update()`. Scripts are resume-safe.
 | `corpus quote check` | `quote_check.py` | Are the quotes on standard input verbatim in a paper, and on which page; `--context` adds the paragraph around each |
 | `corpus page image` | `page_image.py` | Render one whole PDF page to a cached JPEG and print its path |
 | `corpus supplements` | `supplements.py` | Per paper: the supplements held under it, and the sentences (with page) where it mentions supplementary material; files it names matched to held supplements; leads for supplements not held. No model call |
+| `corpus page printed` | `page_printed.py` | The page number a paper prints on a PDF page (printed there, counted from neighbouring pages, or not known); `quote check` gives it as `printed_page` |
 | `corpus lookup` | `lookup.py` | Which paper is this: by DOI, or every manifest candidate for a reference-list entry, with its test and score |
 | `corpus extract run` | `extract_run.py` | Read a paper whole (one `claude -p` call per read on the subscription sign-in, no tools) for a question and subject; combine the reads, check every quote, store under `extractions/{key}/{id}/`. `--pages N,M` adds a read with those page images (it is given the paper's text too); `--pages N --image-only` a read given the images and no text, stored apart as an independent reading. A paper too long for one read is read in parts cut at page markers and stored as one extraction. Exit 0 all stored, 1 nothing stored, 4 some papers failed and the rest are stored, 3 usage limit |
 | `corpus extract show` / `find` | `extract_show.py`, `extract_find.py` | A paper's extractions, or every current one for a subject; stale, evicted and incomplete ones are never returned as current |
