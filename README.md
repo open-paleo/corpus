@@ -144,6 +144,7 @@ for its options. Each command is a script in `scripts/`, and
 | `corpus pdf extract-pages` | cut a PDF down to a page range, in place |
 | `corpus pdf images` | embedded figures of --key K -> pdf_images/K/ |
 | `corpus pdf photocopier` | stitch phone photos of a volume |
+| `corpus pdf reencode-jpx` | re-encode a PDF's JPEG 2000 images as JPEG, keeping text and everything else; checked page by page |
 | `corpus pdf stitch` | source_images/{key}/ -> pdfs/{key}.pdf |
 
 ### Convert to Markdown

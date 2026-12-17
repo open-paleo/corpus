@@ -100,6 +100,7 @@ through `corpus.manifest.update()`. Scripts are resume-safe.
 | `corpus pdf extract-pages` | `pdf_extract_pages.py` | Cut a whole-volume PDF down to the article, in place |
 | `corpus pdf append-pages` | `pdf_append_pages.py` | Append pages from a source PDF |
 | `corpus pdf compress` | `pdf_compress.py` | Shrink an oversized scan (**drops the text layer**) |
+| `corpus pdf reencode-jpx` | `pdf_reencode_jpx.py` | Replace JPEG 2000 images with JPEG, keeping the text layer (dry run unless `--apply`; `--no-size-cap` to convert files that grow over 2x) |
 | `corpus pdf stitch` | `pdf_stitch.py` | `source_images/{key}/` → `pdfs/{key}.pdf` |
 | `corpus pdf photocopier` | `pdf_photocopier.py` | Same, flat-field-normalising phone photos of a volume |
 | `corpus pdf images` | `pdf_images.py` | Embedded figures of `--key K` → `pdf_images/K/` (on demand, gitignored; `/extract-images`) |
