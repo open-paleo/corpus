@@ -20,6 +20,11 @@ Triage rules (from docs/notes/conversion.md, "Stub markdown"):
     `unreadable`: a symbol the page prints and the text layer could not name,
     often the asterisk that marks an autapomorphy. One is enough.
     Restore them with `corpus repair unreadable --key KEY`.
+  - a number beside which the PDF's text layer has a control code (\\x03 for a
+    minus) and the markdown has no sign → `lost_symbols`: −27.6 converted to
+    27.6, 29°06′ to 2906. `corpus repair symbols --key KEY` restores what it can
+    place, which leaves out most tables; when the numbers matter, or many are
+    lost, read the paper by vision (convert_vision.py --key KEY --force).
   - a table on a page printed sideways that was not read upright →
     `sideways_tables`: reads of a sideways page slip rows of numbers, and the
     table judge used to agree with them. Vision conversions turn such pages by
@@ -38,7 +43,7 @@ import argparse
 import json
 import sys
 from dataclasses import dataclass, asdict
-from corpus import unreadable
+from corpus import lost_symbols, unreadable
 from corpus.config import MD_DIR
 from corpus.manifest import load as manifest_load
 from corpus.keys import read_keys_file
@@ -60,7 +65,7 @@ class QcRow:
     md_kb: float
     bpp: float
     tool: str | None
-    flag: str           # "ok" | "image_only" | "likely_stub" | "tf_cover_stub" | "dropped_pages" | "unreadable" | "sideways_tables"
+    flag: str           # "ok" | "image_only" | "likely_stub" | "tf_cover_stub" | "dropped_pages" | "unreadable" | "lost_symbols" | "sideways_tables"
     note: str
 
 
@@ -121,6 +126,23 @@ def unreadable_note(text: str, *, shown: int = 3) -> str:
     where = ", ".join(str(p) for p in pages[:12] if p) + (" ..." if len(pages) > 12 else "")
     examples = " | ".join(unreadable.around(text, *r.span()) for r in runs[:shown])
     return f"{len(runs)} unreadable character(s) (�)" + (f" on p. {where}" if where else "") + f": {examples}"
+
+
+def lost_note(key: str, *, shown: int = 4) -> str:
+    """How many numbers lost the sign the PDF has beside them, on which pages,
+    and the first few ("?" where the sign was); "" when none."""
+    from corpus.config import PDF_DIR
+    pdf, md = PDF_DIR / f"{key}.pdf", MD_DIR / f"{key}.md"
+    if not pdf.is_file() or not md.is_file():
+        return ""
+    original = MD_DIR / f"{key}.original.md"           # a translation: what was read from the page
+    text = (original if original.is_file() else md).read_text(encoding="utf-8", errors="replace")
+    lost = lost_symbols.lost(pdf, text)
+    if not lost:
+        return ""
+    where = ", ".join(map(str, list(lost)[:12])) + (" ..." if len(lost) > 12 else "")
+    examples = ", ".join([n for numbers in lost.values() for n in numbers][:shown])
+    return f"{sum(map(len, lost.values()))} number(s) lost a sign the PDF prints, on p. {where}: {examples}"
 
 
 def sideways_tables(key: str, turned: set[int]) -> list[int]:
@@ -193,6 +215,10 @@ def qc_one(key: str, manifest: dict) -> QcRow:
         if flag == "ok":
             flag = "unreadable"
 
+    if md.exists() and (note := lost_note(key)):
+        notes.append(note)
+        if flag == "ok":
+            flag = "lost_symbols"
     if md.exists() and (across := sideways_tables(key, set(conv.get("turned_pages") or []))):
         notes.append(f"{len(across)} table page(s) printed sideways and not read upright: "
                      + ", ".join(map(str, across[:30])))
@@ -222,6 +248,8 @@ def print_table(rows: list[QcRow]) -> int:
         print("  or pass `--vision-ocr REASON` to scripts/intake_acquire.py upfront")
         if any("unreadable character" in r.note for r in rows):
             print("  for unreadable characters: corpus repair unreadable --key KEY")
+        if any("lost a sign" in r.note for r in rows):
+            print("  for lost signs: corpus repair symbols --key KEY; if this flag stays, corpus convert vision --key KEY --force")
         if any("printed sideways" in r.note for r in rows):
             print("  for tables printed sideways: corpus repair table-pages --key KEY --pages N,N")
     return nonok
