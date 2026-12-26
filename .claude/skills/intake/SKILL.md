@@ -231,6 +231,7 @@ After marker (Path A/D) finishes:
   ./.runtime/venv/bin/corpus repair unreadable --key KEY --readings .runtime/unreadable/KEY.json           # dry run
   ./.runtime/venv/bin/corpus repair unreadable --key KEY --readings .runtime/unreadable/KEY.json --apply
   ```
+- a number that lost the sign beside it → `lost_symbols` flag: the PDF's text layer has a control code there (a minus, °, ′, ±, –) and the markdown nothing, so −27.6 reads 27.6 and 10⁻¹⁶ reads 1016. Run `corpus repair symbols --key KEY` (part of `repair all`, §9a), then `corpus intake qc KEY` again. It cannot place most signs in tables: if the flag stays and the numbers matter, read the paper by vision (`corpus convert vision --key KEY --force`) and compare its numbers with the text layer.
 - a table on a page printed sideways that was not read upright → `sideways_tables` flag: such reads slip rows of numbers. Vision conversions turn the page by themselves, so this is mostly a marker conversion; read the pages upright, whatever the table check (§7b) says of them:
 
   ```bash
