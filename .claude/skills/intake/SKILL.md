@@ -231,6 +231,12 @@ After marker (Path A/D) finishes:
   ./.runtime/venv/bin/corpus repair unreadable --key KEY --readings .runtime/unreadable/KEY.json           # dry run
   ./.runtime/venv/bin/corpus repair unreadable --key KEY --readings .runtime/unreadable/KEY.json --apply
   ```
+- a table on a page printed sideways that was not read upright → `sideways_tables` flag: such reads slip rows of numbers. Vision conversions turn the page by themselves, so this is mostly a marker conversion; read the pages upright, whatever the table check (§7b) says of them:
+
+  ```bash
+  ./.runtime/venv/bin/corpus repair table-pages --key KEY --pages N,N            # dry run; prints "(turned upright)"
+  ./.runtime/venv/bin/corpus repair table-pages --key KEY --pages N,N --apply
+  ```
 - Otherwise → `ok`.
 
 The script exits non-zero (1) if any flagged rows; useful for scripted gates. For `image_only` / `tf_cover_stub` keys, set `vision_ocr_needed=True` (re-run `intake_acquire.py --vision-ocr`, or `qc_scan.py --apply` for the keys it flags) and rerun via §7.

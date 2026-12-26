@@ -90,7 +90,7 @@ def judge_all(items: list[dict], model: str, *, think: bool = False, concurrency
 
     from corpus.config import load_env
     from corpus.io import atomic_write_text
-    from corpus.pdf.render import pdf_path, render_jpeg_file
+    from corpus.pdf.render import page_turn_file, pdf_path, render_jpeg_file
 
     load_env()
     import anthropic
@@ -102,14 +102,20 @@ def judge_all(items: list[dict], model: str, *, think: bool = False, concurrency
 
         async def one(item: dict) -> dict:
             nonlocal done
-            path = cache_path(item["key"], item["page"], item["table"], model, think)
+            # A verdict given on a sideways page is worth nothing: it agreed with slipped rows
+            # (gilmore1936z). Such a page is judged upright, under a cache name of its own.
+            try:
+                turn = page_turn_file(pdf_path(item["key"]), item["page"] - 1)
+            except Exception:                                        # noqa: BLE001 - the judging below reports it
+                turn = 0
+            path = cache_path(item["key"], item["page"], item["table"] + ("\nturned upright" if turn else ""), model, think)
             if path.is_file():
                 out = {**json.loads(path.read_text(encoding="utf-8")), "cached": True}
             else:
                 async with gate:
                     try:
                         # rendered on the event loop: PDFium cannot be used from two threads at once
-                        jpeg = render_jpeg_file(pdf_path(item["key"]), item["page"] - 1, dpi=150)
+                        jpeg = render_jpeg_file(pdf_path(item["key"]), item["page"] - 1, dpi=150, turn=turn)
                         if jpeg is None:
                             raise ValueError(f"the PDF has no page {item['page']}")
                         out = await judge(client, model, jpeg, item["table"], think=think)

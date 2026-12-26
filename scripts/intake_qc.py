@@ -20,6 +20,11 @@ Triage rules (from docs/notes/conversion.md, "Stub markdown"):
     `unreadable`: a symbol the page prints and the text layer could not name,
     often the asterisk that marks an autapomorphy. One is enough.
     Restore them with `corpus repair unreadable --key KEY`.
+  - a table on a page printed sideways that was not read upright →
+    `sideways_tables`: reads of a sideways page slip rows of numbers, and the
+    table judge used to agree with them. Vision conversions turn such pages by
+    themselves; for marker's, `corpus repair table-pages --key KEY --pages N`
+    reads them upright.
 
 Examples:
 
@@ -55,7 +60,7 @@ class QcRow:
     md_kb: float
     bpp: float
     tool: str | None
-    flag: str           # "ok" | "image_only" | "likely_stub" | "tf_cover_stub" | "dropped_pages" | "unreadable"
+    flag: str           # "ok" | "image_only" | "likely_stub" | "tf_cover_stub" | "dropped_pages" | "unreadable" | "sideways_tables"
     note: str
 
 
@@ -118,6 +123,29 @@ def unreadable_note(text: str, *, shown: int = 3) -> str:
     return f"{len(runs)} unreadable character(s) (�)" + (f" on p. {where}" if where else "") + f": {examples}"
 
 
+def sideways_tables(key: str, turned: set[int]) -> list[int]:
+    """Pages printed sideways that hold a table and are not in `turned`, the
+    pages known to have been read upright."""
+    import pypdfium2 as pdfium
+
+    from corpus import tables
+    from corpus.config import PDF_DIR
+    from corpus.pdf.render import page_turn
+    pdf, md = PDF_DIR / f"{key}.pdf", MD_DIR / f"{key}.md"
+    if not pdf.is_file() or not md.is_file():
+        return []
+    original = MD_DIR / f"{key}.original.md"           # a translation: what was read from the page
+    text = (original if original.is_file() else md).read_text(encoding="utf-8", errors="replace")
+    pages = sorted({t["page"] for t in tables.find(text) if t["page"]} - turned)
+    if not pages:
+        return []
+    doc = pdfium.PdfDocument(str(pdf))
+    try:
+        return [n for n in pages if n <= len(doc) and page_turn(doc, n - 1)]
+    finally:
+        doc.close()
+
+
 def qc_one(key: str, manifest: dict) -> QcRow:
     entry = manifest.get(key, {}) or {}
     conv = entry.get("conversion") or {}
@@ -165,6 +193,12 @@ def qc_one(key: str, manifest: dict) -> QcRow:
         if flag == "ok":
             flag = "unreadable"
 
+    if md.exists() and (across := sideways_tables(key, set(conv.get("turned_pages") or []))):
+        notes.append(f"{len(across)} table page(s) printed sideways and not read upright: "
+                     + ", ".join(map(str, across[:30])))
+        if flag == "ok":
+            flag = "sideways_tables"
+
     return QcRow(
         key=key, pages=pages, md_kb=sz / 1024.0, bpp=bpp,
         tool=tool, flag=flag, note="; ".join(notes),
@@ -172,13 +206,13 @@ def qc_one(key: str, manifest: dict) -> QcRow:
 
 
 def print_table(rows: list[QcRow]) -> int:
-    print(f"{'key':28s} {'tool':14s} {'pages':>5s} {'KB':>7s} {'B/p':>5s}  {'flag':14s}  {'note'}")
+    print(f"{'key':28s} {'tool':14s} {'pages':>5s} {'KB':>7s} {'B/p':>5s}  {'flag':15s}  {'note'}")
     print("-" * 90)
     nonok = 0
     for r in rows:
         if r.flag != "ok":
             nonok += 1
-        print(f"{r.key:28s} {str(r.tool or '-'):14s} {r.pages:5d} {r.md_kb:7.1f} {r.bpp:5.0f}  {r.flag:14s}  {r.note}")
+        print(f"{r.key:28s} {str(r.tool or '-'):14s} {r.pages:5d} {r.md_kb:7.1f} {r.bpp:5.0f}  {r.flag:15s}  {r.note}")
     if nonok:
         print()
         print(f"=== {nonok} key(s) flagged for follow-up ===")
@@ -188,6 +222,8 @@ def print_table(rows: list[QcRow]) -> int:
         print("  or pass `--vision-ocr REASON` to scripts/intake_acquire.py upfront")
         if any("unreadable character" in r.note for r in rows):
             print("  for unreadable characters: corpus repair unreadable --key KEY")
+        if any("printed sideways" in r.note for r in rows):
+            print("  for tables printed sideways: corpus repair table-pages --key KEY --pages N,N")
     return nonok
 
 

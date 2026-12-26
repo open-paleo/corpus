@@ -43,7 +43,7 @@ from corpus.config import MD_DIR, SUPP_MD_DIR, VISION_CACHE, load_env
 from corpus.io import atomic_write_text
 from corpus.keys import nfc
 from corpus.pages import MARKER
-from corpus.pdf.render import pdf_path, render_jpeg_file
+from corpus.pdf.render import page_turn, pdf_path, render_jpeg_file
 from corpus.vision.ocr import ocr_one_page, select_prompt
 
 CONTEXT = ("This page is being re-read because its tables were converted wrongly. Reproduce every table with one "
@@ -91,6 +91,22 @@ def numbers_in_layer(new: str, layer: str) -> tuple[int, int]:
     return len(mine), sum(n in have for n in mine)
 
 
+def text_lost(new: str, old: str, layer: str) -> str | None:
+    """Why a read must not replace the page: it lost the table, or most of the
+    text. dalsasso2011a p. 2, print too small to read, came back as headings
+    and [ILLEGIBLE]. Measured against the PDF's text layer where the page has
+    one, else against the text now in the markdown."""
+    def size(text: str) -> int:
+        text = re.sub(r"<[^>]+>|!\[[^\]]*\]\([^)]*\)|\]\([^)]*\)|\[ILLEGIBLE\]", " ", text)
+        return sum(c.isalnum() for c in text)
+    if tables.find(old) and not tables.find(new):
+        return "the new read has no table"
+    kept, before = size(new), size(layer) if size(layer) >= 200 else size(old)
+    if before >= 200 and kept < before / 2:
+        return f"the new read has {kept} letters and figures where the page has {before}"
+    return None
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--key", required=True)
@@ -127,7 +143,7 @@ def main() -> int:
     if not pages:
         print(f"{key}: no page to repair")
         return 0
-    prompt, prompt_id = select_prompt(entries, supplement[0] if supplement else key, CONTEXT)
+    prompt, prompt_id = select_prompt(CONTEXT)
     prompt_id += "+tables-v1"
     cache_dir = VISION_CACHE / key / "table-pages"
     cache_dir.mkdir(parents=True, exist_ok=True)
@@ -139,6 +155,7 @@ def main() -> int:
     doc = pdfium.PdfDocument(str(pdf))
     layers = {p: doc[p - 1].get_textpage().get_text_bounded() if 0 < p <= len(doc) else "" for p in pages}
     page_total = len(doc)
+    turns = {p: page_turn(doc, p - 1) if 0 < p <= len(doc) else 0 for p in pages}     # printed sideways
     extra_layers = {}
     for p in pages:                          # the pages after one whose following marker is missing
         follows = next_marker(text, p)
@@ -153,9 +170,11 @@ def main() -> int:
 
         async def one(page: int):
             async with gate:
-                jpeg = render_jpeg_file(pdf, page - 1, dpi=150)
+                jpeg = render_jpeg_file(pdf, page - 1, dpi=150, turn=turns[page])
                 try:
-                    return page, await ocr_one_page(client, models.SONNET, prompt, prompt_id, page - 1, jpeg, cache_dir)
+                    # a page now turned upright is read afresh, not taken from a sideways read in the cache
+                    return page, await ocr_one_page(client, models.SONNET, prompt,
+                                                    prompt_id + ("+turned" if turns[page] else ""), page - 1, jpeg, cache_dir)
                 except Exception as error:                          # noqa: BLE001 - report the page, go on
                     return page, {"error": str(error)[:200]}
         return dict(await asyncio.gather(*(one(p) for p in pages)))
@@ -184,10 +203,14 @@ def main() -> int:
             held.append(page)
             continue
         old = text[span[0]:span[1]]
+        if page not in accepted and (loss := text_lost(read["markdown"], old, layers[page])):
+            print(f"  p. {page}: NOT WRITTEN ({loss}: look at the page, then --accept {page} if the read is right)")
+            held.append(page)
+            continue
         verdicts = [v for v in after if v["page"] == page]
         bad = [v for v in verdicts if v["verdict"] in ("damaged", "error", "unclear")]
         total, shared = numbers_in_layer(read["markdown"], layers[page])
-        print(f"  p. {page}: tables {len(tables.find(old))} -> {len(verdicts)}; "
+        print(f"  p. {page}{' (turned upright)' if turns[page] else ''}: tables {len(tables.find(old))} -> {len(verdicts)}; "
               f"{len(old)} -> {len(read['markdown'])} characters; "
               + (f"numbers in the text layer {shared}/{total}; " if len(NUMBER.findall(layers[page])) >= 5
                  else "no numbers in this page's text layer to compare; ")
@@ -204,13 +227,15 @@ def main() -> int:
         text = text[:a] + "\n\n" + reads[page]["markdown"].strip() + "\n\n" + text[b:]
     atomic_write_text(path, text)
     note = "" if not write else (f"pages {', '.join(map(str, write))} replaced by vision reads (claude-vision, {date.today().isoformat()}): "
-            "tables wrongly converted by marker")
+            + ("tables printed sideways, read again upright" if all(turns[n] for n in write) else "tables wrongly converted by marker"))
 
     def record(m: dict) -> None:
         conv = (m[supplement[0]].setdefault("supplementary", {}).setdefault(supplement[1], {}) if supplement
                 else m[key].setdefault("conversion", {}))
         conv["notes"] = "; ".join(x for x in (conv.get("notes"), note) if x)
         conv["table_pages_repaired"] = sorted(set(conv.get("table_pages_repaired") or []) | set(write))
+        if turned := {p for p in write if turns[p]}:
+            conv["turned_pages"] = sorted(set(conv.get("turned_pages") or []) | turned)
         if held:
             conv["table_pages_unresolved"] = sorted(held)
         else:

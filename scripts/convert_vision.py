@@ -41,7 +41,7 @@ LOG = RUNTIME / "logs" / "vision.jsonl"
 
 from corpus.keys import key_arg
 from corpus.models import cost as model_cost
-from corpus.pdf.render import render_jpeg
+from corpus.pdf.render import page_turn, render_jpeg
 from corpus.vision import cache as vision_cache
 from corpus.vision.client import make as make_client
 from corpus.vision.ocr import ocr_one_page, select_prompt
@@ -103,11 +103,15 @@ async def ocr_one_pdf(client, sem, model: str, dpi: int,
         else:
             targets = list(range(n_pages))
         page_jpegs: list[bytes | None] = [None] * n_pages
+        # A page printed sideways is turned upright, and read afresh when the
+        # cache holds a read of it as it was: such reads slip the rows of tables.
+        turns = {i: page_turn(doc, i) for i in targets}
+        page_prompt = {i: prompt_id + ("+turned" if turns[i] else "") for i in targets}
         for i in targets:
-            if vision_cache.read(cache_dir, i, model=model, prompt_id=prompt_id,
+            if vision_cache.read(cache_dir, i, model=model, prompt_id=page_prompt[i],
                                  force=force) is not None:
                 continue  # skip rasterization, response already cached
-            page_jpegs[i] = render_jpeg(doc, i, dpi=dpi)
+            page_jpegs[i] = render_jpeg(doc, i, dpi=dpi, turn=turns[i])
     finally:
         doc.close()
 
@@ -117,7 +121,7 @@ async def ocr_one_pdf(client, sem, model: str, dpi: int,
                 # If page is cached, ocr_one_page short-circuits without
                 # touching the (None) jpeg; pass empty bytes as a safe sentinel.
                 jpeg = page_jpegs[i] if page_jpegs[i] is not None else b""
-                return await ocr_one_page(client, model, prompt_text, prompt_id,
+                return await ocr_one_page(client, model, prompt_text, page_prompt[i],
                                           i, jpeg, cache_dir, force=force)
             except Exception as e:
                 return {"error": str(e), "page": i + 1}
@@ -154,6 +158,7 @@ async def ocr_one_pdf(client, sem, model: str, dpi: int,
         "key": key, "outcome": "ok" if n_failed == 0 else "partial",
         "n_pages": len(targets), "n_cached": n_cached, "n_failed": n_failed,
         "scoped_pages": compact_pages(pages) if pages else None,
+        "turned_pages": [i + 1 for i in targets if turns[i]],
         "input_tokens": in_tok, "output_tokens": out_tok,
         "cache_read": c_read, "cache_write": c_write,
         "cost_usd": round(cost, 4),
@@ -226,6 +231,10 @@ async def main_async(args) -> int:
         entry_conv["vision_input_tokens"] = s["input_tokens"]
         entry_conv["vision_output_tokens"] = s["output_tokens"]
         entry_conv["vision_cost_usd"] = s["cost_usd"]
+        if s["turned_pages"]:
+            entry_conv["turned_pages"] = s["turned_pages"]
+        else:
+            entry_conv.pop("turned_pages", None)
         # Clear the flag now that we've handled it
         entry_conv.pop("vision_ocr_needed", None)
         entry_conv.pop("vision_ocr_reason", None)
@@ -241,6 +250,7 @@ async def main_async(args) -> int:
         print(f"  [{i:3d}/{len(candidates)}] {k:30s} "
               f"{s['n_pages']:3d}p · ${s['cost_usd']:6.3f} · "
               f"{s['elapsed_s']:5.1f}s"
+              + (f" · {len(s['turned_pages'])}p turned upright" if s['turned_pages'] else "")
               + (f" · CACHED {s['n_cached']}p" if s['n_cached'] else "")
               + (f" · FAILED {s['n_failed']}p" if s['n_failed'] else ""))
 

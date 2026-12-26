@@ -21,7 +21,8 @@ dependencies = [
 
 [project.optional-dependencies]
 # Claude vision OCR, translation and the specimen-ID scan.
-vision = ["anthropic>=0.46,<1", "numpy>=1.26,<3"]
+# scipy finds pages printed sideways, which are turned upright before they are read.
+vision = ["anthropic>=0.46,<1", "numpy>=1.26,<3", "scipy>=1.11,<2"]
 # Text-layer conversion. marker-pdf is GPL-3.0 and installs torch (several GB).
 marker = ["marker-pdf>=1.10,<2"]
 # corpus web: the server, markdown rendering, and the sanitiser for its HTML.

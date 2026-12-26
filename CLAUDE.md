@@ -96,7 +96,7 @@ through `corpus.manifest.update()`. Scripts are resume-safe.
 | `corpus bhl fetch` | `bhl_fetch.py` (+ `bhl_stitch.py`) | Page images of accepted matches → `pdfs/{key}.pdf`, flagged for vision OCR |
 | `corpus intake discover` | `intake_discover.py` | What is pending in `pdfs/`, with a path hint per key |
 | `corpus intake acquire` | `intake_acquire.py` | Record dropped PDFs as acquired (`--vision-ocr REASON` to skip marker) |
-| `corpus intake qc` | `intake_qc.py` | Bytes-per-page triage of a converted batch |
+| `corpus intake qc` | `intake_qc.py` | Triage of a converted batch: text per page, unreadable characters, tables on sideways pages |
 | `corpus pdf extract-pages` | `pdf_extract_pages.py` | Cut a whole-volume PDF down to the article, in place |
 | `corpus pdf append-pages` | `pdf_append_pages.py` | Append pages from a source PDF |
 | `corpus pdf compress` | `pdf_compress.py` | Shrink an oversized scan (**drops the text layer**) |
