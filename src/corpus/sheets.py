@@ -87,8 +87,8 @@ def _sections(code: str) -> list[str]:
 
 def format_number(value: float, code: str) -> str:
     """`value` as the Excel number format `code` displays it. Covers General,
-    digit placeholders, thousands separators, percent, scientific notation and
-    literal text; anything else falls back to General."""
+    digit placeholders, thousands separators, percent, scientific notation, the
+    Text format (@) and literal text; anything else falls back to General."""
     sections = _sections(code or "General")
     section = sections[0]
     if value < 0 and len(sections) > 1:
@@ -114,6 +114,8 @@ def format_number(value: float, code: str) -> str:
             i += 2
         elif section[i:i + 7].lower() == "general":
             out.append(None); pattern = "General"; i += 7
+        elif ch == "@" and pattern is None:      # a cell set to Text that holds a number
+            out.append(None); pattern = "General"; i += 1
         elif ch in "0#?":
             m = re.match(r"[0#?,.]+(?:E[+-][0#?]+)?%?", section[i:])
             if pattern is None:

@@ -18,6 +18,9 @@ from corpus import sheets
     (-3.0, "0;(0)", "(3)"),
     (1.5, "0.0#", "1.5"),
     (12.0, '0" Ma"', "12 Ma"),
+    (13, "@", "13"),                    # a number in a cell set to Text
+    (13, "0;-0;0;@", "13"),
+    (12.5, '"run "@', "run 12.5"),
 ])
 def test_format_number(value, code, shown):
     assert sheets.format_number(value, code) == shown
