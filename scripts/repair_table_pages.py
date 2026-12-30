@@ -52,7 +52,7 @@ from corpus.config import MD_DIR, SUPP_MD_DIR, VISION_CACHE, load_env
 from corpus.io import atomic_write_json, atomic_write_text
 from corpus.keys import nfc
 from corpus.pages import MARKER
-from corpus.pdf.render import page_turn, pdf_path, render_jpeg_file
+from corpus.pdf.render import page_turn_and_doubt, pdf_path, render_jpeg_file
 from corpus.vision.ocr import ocr_one_page, select_prompt
 
 CONTEXT = ("This page is being re-read because its tables were converted wrongly. Reproduce every table with one "
@@ -219,7 +219,8 @@ def main() -> int:
     doc = pdfium.PdfDocument(str(pdf))
     layers = {p: doc[p - 1].get_textpage().get_text_bounded() if 0 < p <= len(doc) else "" for p in pages}
     page_total = len(doc)
-    turns = {p: page_turn(doc, p - 1) if 0 < p <= len(doc) else 0 for p in pages}     # printed sideways
+    looked = {p: page_turn_and_doubt(doc, p - 1) if 0 < p <= len(doc) else (0, False) for p in pages}
+    turns = {p: turn for p, (turn, _) in looked.items()}                              # printed sideways
     extra_layers = {}
     for p in pages:                          # the pages after one whose following marker is missing
         follows = next_marker(text, p)
@@ -282,7 +283,7 @@ def main() -> int:
         verdicts = [v for v in after if v["page"] == page]
         bad = [v for v in verdicts if v["verdict"] in ("damaged", "error", "unclear")]
         total, shared = numbers_in_layer(read["markdown"], layers[page])
-        print(f"  p. {page}{' (turned upright)' if turns[page] else ''}: tables {len(tables.find(old))} -> {len(verdicts)}; "
+        print(f"  p. {page}{' (turned upright)' if turns[page] else ''}{' (CHECK which way up it was read)' if looked[page][1] else ''}: tables {len(tables.find(old))} -> {len(verdicts)}; "
               f"{len(old)} -> {len(read['markdown'])} characters; "
               + (f"numbers in the text layer {shared}/{total}; " if len(NUMBER.findall(layers[page])) >= 5
                  else "no numbers in this page's text layer to compare; ")

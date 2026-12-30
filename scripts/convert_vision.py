@@ -41,7 +41,7 @@ LOG = RUNTIME / "logs" / "vision.jsonl"
 
 from corpus.keys import key_arg
 from corpus.models import cost as model_cost
-from corpus.pdf.render import page_turn, render_jpeg
+from corpus.pdf.render import page_turn_and_doubt, render_jpeg
 from corpus.vision import cache as vision_cache
 from corpus.vision.client import make as make_client
 from corpus.vision.ocr import ocr_one_page, select_prompt
@@ -105,7 +105,8 @@ async def ocr_one_pdf(client, sem, model: str, dpi: int,
         page_jpegs: list[bytes | None] = [None] * n_pages
         # A page printed sideways is turned upright, and read afresh when the
         # cache holds a read of it as it was: such reads slip the rows of tables.
-        turns = {i: page_turn(doc, i) for i in targets}
+        looked = {i: page_turn_and_doubt(doc, i) for i in targets}
+        turns = {i: turn for i, (turn, _) in looked.items()}
         page_prompt = {i: prompt_id + ("+turned" if turns[i] else "") for i in targets}
         for i in targets:
             if vision_cache.read(cache_dir, i, model=model, prompt_id=page_prompt[i],
@@ -159,6 +160,7 @@ async def ocr_one_pdf(client, sem, model: str, dpi: int,
         "n_pages": len(targets), "n_cached": n_cached, "n_failed": n_failed,
         "scoped_pages": compact_pages(pages) if pages else None,
         "turned_pages": [i + 1 for i in targets if turns[i]],
+        "doubtful_turns": [i + 1 for i in targets if looked[i][1]],
         "input_tokens": in_tok, "output_tokens": out_tok,
         "cache_read": c_read, "cache_write": c_write,
         "cost_usd": round(cost, 4),
@@ -256,6 +258,8 @@ async def main_async(args) -> int:
               f"{s['n_pages']:3d}p · ${s['cost_usd']:6.3f} · "
               f"{s['elapsed_s']:5.1f}s"
               + (f" · {len(s['turned_pages'])}p turned upright" if s['turned_pages'] else "")
+              + (f" · CHECK which way up p. {', '.join(map(str, s['doubtful_turns']))} was read"
+                 if s['doubtful_turns'] else "")
               + (f" · CACHED {s['n_cached']}p" if s['n_cached'] else "")
               + (f" · FAILED {s['n_failed']}p" if s['n_failed'] else ""))
 

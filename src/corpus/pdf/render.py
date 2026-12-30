@@ -12,14 +12,20 @@ def page_turn(doc, page_index: int) -> int:
     """Degrees to turn one page clockwise so its print can be read: 0, or 90 or
     270 for a page printed sideways (corpus.pdf.orientation). 0 without scipy,
     which the `vision` extra installs."""
+    return page_turn_and_doubt(doc, page_index)[0]
+
+
+def page_turn_and_doubt(doc, page_index: int) -> tuple[int, bool]:
+    """page_turn, and whether the page wants looking at because nothing on it
+    says which way up it goes (corpus.pdf.orientation.decide)."""
     try:
         import scipy  # noqa: F401
     except ImportError:
-        return 0
-    from corpus.pdf.orientation import page_turn as turn_of
+        return 0, False
+    from corpus.pdf.orientation import decide
     page = doc[page_index]
     try:
-        return turn_of(page)
+        return decide(page)
     finally:
         page.close()
 

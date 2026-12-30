@@ -65,6 +65,36 @@ def test_a_scan_is_judged_by_its_print(tmp_path):
     assert orientation.examine(Image.new("RGB", (800, 1000), "white")) is None
 
 
+def look(stacked, pairs, *, turn=90, lean=0.0, unlike=200, slant=0.5):
+    return orientation.Print(stacked, pairs, turn, lean, unlike, slant)
+
+
+@pytest.mark.parametrize("first, closer, layer, decided", [
+    (look(0.97, 3000), look(0.98, 3400), None, (90, False)),
+    # print too small for the first look: the closer one finds its letters, side by side
+    (look(0.77, 2304, turn=270), look(0.02, 17180, turn=0), None, (0, False)),
+    # the closer look finds next to nothing (large letters): the first one stands
+    (look(0.93, 2008), look(0.24, 66, turn=0, unlike=0, slant=0.0), None, (90, False)),
+    # figures and asterisks lean the wrong way, not clearly at both looks: as books are bound, but doubtful
+    (look(0.96, 1860, turn=270, lean=0.8, unlike=100, slant=-0.64),
+     look(0.96, 1940, turn=270, lean=0.81, unlike=42, slant=-0.33), None, (90, True)),
+    (look(0.75, 448, turn=270, lean=1.0, unlike=4, slant=-1.0), look(0.72, 472, unlike=4, slant=-1.0), None, (90, True)),
+    # words that say the other way clearly, twice
+    (look(0.75, 293, turn=270, lean=0.64, unlike=85, slant=-0.72),
+     look(0.81, 352, turn=270, lean=0.65, unlike=126, slant=-0.78), None, (270, False)),
+    # a text layer that knows leaves no doubt
+    (look(0.96, 1860, slant=0.0), look(0.96, 1940, slant=0.0), 270, (270, False)),
+])
+def test_what_the_two_looks_decide(monkeypatch, tmp_path, first, closer, layer, decided):
+    import pypdfium2 as pdfium
+    page = pdfium.PdfDocument(pdf(tmp_path / "a.pdf"))[0]
+    monkeypatch.setattr(orientation, "examine", lambda image, edge=orientation.LONG_EDGE:
+                        first if edge == orientation.LONG_EDGE else closer)
+    monkeypatch.setattr(orientation, "_layer_turn", lambda page: layer)
+    monkeypatch.setattr(orientation, "_is_scan", lambda page: False)
+    assert orientation.decide(page) == decided
+
+
 def test_a_rendered_page_comes_out_upright(tmp_path):
     import io
 

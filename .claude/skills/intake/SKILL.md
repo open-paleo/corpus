@@ -287,6 +287,8 @@ On Latin-script layers most "subs" are the layer's own broken accents
 (vision is right) and most "drops" are text inside charts and maps; read the
 drops, and treat an empty or near-empty page as a real loss.
 
+If output says `CHECK which way up p. N was read`, the page was printed sideways and nothing on it said which way to turn it. Look at it with `corpus page image --key {key} --page N`, which shows it as the model saw it: a table read upside down comes back tidy, with wrong numbers (`docs/notes/conversion.md`, "A table printed sideways").
+
 If output reports `partial=N` for any key, individual pages were content-filter blocked: they appear in the markdown as `[VISION OCR FAILED FOR PAGE N: ...]` lines. Recover each page with `corpus convert recover` (`scripts/convert_recover.py`; see `docs/notes/conversion.md`, "Content-filter blocks"):
 
 ```bash
